@@ -4,7 +4,9 @@ import path from 'path';
 import { HTML_SECURITY_POLICY } from '../shared/security-policy.mjs';
 
 import { createPublicV2Router } from './public-v2/router.js';
+import { createSharePreviewHandler } from './public-v2/sharePreview.js';
 import { createCatalogStore } from './catalog-store/index.js';
+import { createShortLinkHandler } from './short-links/handler.js';
 
 export const LEGACY_API_RETIRED = Object.freeze({
   error: Object.freeze({
@@ -51,9 +53,11 @@ function setStaticHeaders(res, filePath) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   if (filePath.includes(`${path.sep}assets${path.sep}`)) {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-  } else if (filePath.endsWith('index.html')) {
+  } else if (filePath.endsWith('.html')) {
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Content-Security-Policy', HTML_SECURITY_POLICY);
+  } else if (filePath.endsWith('.css') || filePath.endsWith('.js')) {
+    res.setHeader('Cache-Control', 'no-cache');
   } else {
     res.setHeader('Cache-Control', 'public, max-age=604800');
   }
@@ -61,7 +65,7 @@ function setStaticHeaders(res, filePath) {
 
 // One catalog store per app: the public router uses it, and `/api/health`
 // reports its status word ('ok', 'failed' or 'off'; catalog-store/index.js).
-export function createAnonymousApp({ clientDist, catalogStore = createCatalogStore(), publicRouter = createPublicV2Router({ catalogStore }), accounts } = {}) {
+export function createAnonymousApp({ clientDist, catalogStore = createCatalogStore(), publicRouter = createPublicV2Router({ catalogStore }), accounts, shortLinks = createShortLinkHandler() } = {}) {
   const app = express();
   const publicCorsOrigin = process.env.NODE_ENV === 'production' ? false : true;
 
@@ -69,9 +73,11 @@ export function createAnonymousApp({ clientDist, catalogStore = createCatalogSto
 
   // This is the entire public API allowlist. It executes before any retired
   // path and is intentionally isolated from cookie/auth/database middleware.
+  const defaultJson = express.json({ limit: '10kb' });
+  const reviewsJson = express.json({ limit: '32kb' });
   app.use('/api/v2', (req, res, next) => { res.setHeader('X-Robots-Tag', 'noindex'); next(); },
     cors({ credentials: false, origin: publicCorsOrigin }),
-    express.json({ limit: '10kb' }),
+    (req, res, next) => (req.path.startsWith('/reviews/') ? reviewsJson(req, res, next) : defaultJson(req, res, next)),
     publicRouter,
     (req, res) => res.status(404).json(PUBLIC_API_NOT_FOUND),
     (error, req, res, next) => {
@@ -82,7 +88,7 @@ export function createAnonymousApp({ clientDist, catalogStore = createCatalogSto
     },
   );
 
-  // Called by the six-hourly health workflow: one cheap store query at most,
+  // Called by the daily health workflow: one cheap store query at most,
   // a word and no detail. The app itself works with the store failed or off.
   app.get('/api/health', async (req, res) => {
     let catalogStoreStatus = 'failed';
@@ -90,6 +96,20 @@ export function createAnonymousApp({ clientDist, catalogStore = createCatalogSto
     res.setHeader('Cache-Control', 'no-store');
     res.json({ status: 'ok', catalogStore: catalogStoreStatus, timestamp: new Date().toISOString() });
   });
+
+  // Short links (docs/SHORT_LINKS.md): /go/<slug> answers 302 to a page of
+  // this site with its campaign tags. Before the account routes and the
+  // legacy-cookie middleware below, so the answer never reads or sets a
+  // cookie. `app.use`, not a route with a parameter: every address under /go
+  // gets an answer here, also one Express could not decode. On Vercel,
+  // vercel.json sends /go and /go/* to this function.
+  app.use('/go', shortLinks);
+
+  // Rich Open Graph link previews for /app/books/:bookKey and /select/:slug?book=...
+  // Mounted before cookie/account middleware so previews never touch cookies.
+  if (publicRouter?.sharePreview) {
+    app.use(createSharePreviewHandler({ ...publicRouter.sharePreview, alwaysServe: !clientDist }));
+  }
 
   if (accounts) app.use(accounts);
 

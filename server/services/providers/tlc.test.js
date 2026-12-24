@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DEFAULT_CONFIG, HITS_PER_PAGE, SEARCH_FIELD, librarySearch, parseTlcSearch, recordUrl, searchBody, searchTerm, tlcSite } from './tlc.js';
 import { clearHttpCache, USER_AGENT } from './http.js';
+import { couldntCheckFor, errorCodeFor } from '../catalog-lookup/outcome.js';
 import { getProvider } from './index.js';
 import { searchLibraryBook } from '../libraryBookSearch.js';
 import { formatKind } from '../rowFormats.js';
@@ -195,4 +196,53 @@ test('an empty list is not found only with the catalog\'s own count of 0; withou
   for (const answer of [{ resources: [] }, { totalHits: '0x', resources: [] }, { totalHits: null, resources: [] }, { totalHits: 3, resources: [] }]) {
     assert.throws(() => parseTlcSearch(answer, site), { code: 'CATALOG_UNRECOGNIZED' }, JSON.stringify(answer));
   }
+});
+
+test('what the catalog answered goes to the failure log with its own code; the reader\'s answer is the same', async () => {
+  const failure = async promise => { try { await promise; } catch (error) { return error; } throw new Error('the search did not fail'); };
+  const cases = [
+    [new Response('oops', { status: 500 }), 'CATALOG_UNAVAILABLE:HTTP_500'],
+    [new Response('gone', { status: 404 }), 'CATALOG_UNAVAILABLE:HTTP_404'],
+    [new Response('', { status: 301, headers: { location: 'https://elsewhere.example/search' } }), 'CATALOG_UNAVAILABLE:REDIRECT'],
+    [new Response('', { status: 302, headers: { location: '/login' } }), 'CATALOG_UNAVAILABLE:REDIRECT'],
+    // fetch says "fetch failed" and keeps the network's code in its cause, sometimes two deep.
+    [Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) }), 'CATALOG_UNAVAILABLE:ENOTFOUND'],
+    [Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect failed'), { code: 'UND_ERR_SOCKET', cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) }) }), 'CATALOG_UNAVAILABLE:ECONNRESET'],
+    [Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }), 'CATALOG_UNAVAILABLE:ECONNREFUSED'],
+    // A failure that names no code keeps the plain one.
+    [new TypeError('fetch failed'), 'CATALOG_UNAVAILABLE'],
+  ];
+  for (const [answer, logged] of cases) {
+    clearHttpCache();
+    serve(answer);
+    const error = await failure(librarySearch(fcpl, 'Lessons in Chemistry'));
+    assert.equal(error.code, 'CATALOG_UNAVAILABLE', logged);
+    assert.equal(errorCodeFor(error), logged);
+    assert.deepEqual({ ...couldntCheckFor(error) }, { outcome: 'couldnt_check', reason: 'unavailable' }, logged);
+  }
+  // The book check carries it through to the log's code (libraryBookSearch.js, catalog-lookup/check.js).
+  clearHttpCache();
+  serve(new Response('oops', { status: 500 }));
+  const observation = await searchLibraryBook(getProvider(getLibraryById('tlc:fcpl')), { title: 'Lessons in Chemistry', authors: ['Bonnie Garmus'] });
+  assert.deepEqual(observation, { outcome: 'unknown', errorCode: 'CATALOG_UNAVAILABLE' });
+  assert.equal(observation.errorCause, 'HTTP_500');
+});
+
+test('ls2pac sites send the strict LS2 PAC body with Origin and Referer instead of CARL-Connect fields', async () => {
+  const calls = serve(fixture('fcpl-live-no-hits.json'));
+  await librarySearch(owl, 'Atomic Habits');
+  assert.equal(calls.length, 1);
+  const [{ options }] = calls;
+  assert.equal(options.headers.Origin, 'https://owl.tlcdelivers.com');
+  assert.equal(options.headers.Referer, 'https://owl.tlcdelivers.com/');
+  assert.deepEqual(JSON.parse(options.body), {
+    searchTerm: 'Atomic Habits',
+    hitsPerPage: HITS_PER_PAGE,
+    startIndex: 0,
+    sortCriteria: 'Relevancy',
+    facetFilters: [],
+    branchFilters: [],
+    audienceCharacteristicsFilters: [],
+    addToHistory: false,
+  });
 });

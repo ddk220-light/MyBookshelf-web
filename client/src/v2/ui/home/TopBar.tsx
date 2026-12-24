@@ -1,6 +1,7 @@
 import { forwardRef, type ComponentProps, type ReactNode } from 'react';
 import type { LayoutMode } from '../desk/layoutMode';
-import { SettingsGlyph } from './homeIcons';
+import { useMessages } from '../../i18n';
+import { BrandMark, SettingsGlyph } from './homeIcons';
 import { SearchBar } from './SearchBar';
 
 /**
@@ -23,11 +24,13 @@ export const TopBar = forwardRef<HTMLButtonElement, {
   panelOpen: boolean;
   onOpenPanel: () => void;
   search: ComponentProps<typeof SearchBar>;
+  belowSearch?: ReactNode;
   leading?: ReactNode;
   trailing?: ReactNode;
   layout?: LayoutMode;
   intro?: ReactNode;
-}>(function TopBar({ panelOpen, onOpenPanel, search, leading, trailing, layout = 'phone', intro }, settingsButton) {
+}>(function TopBar({ panelOpen, onOpenPanel, search, belowSearch, leading, trailing, layout = 'phone', intro }, settingsButton) {
+  const m = useMessages();
   const cold = intro ? ' home-top-cold' : '';
   if (layout === 'wide') return <header className={'home-top desk-top' + cold}>
     {intro}
@@ -35,14 +38,16 @@ export const TopBar = forwardRef<HTMLButtonElement, {
       <SearchBar {...search} />
       {trailing}
     </div>
+    {belowSearch}
   </header>;
   return <header className={'home-top' + cold}>
     <div className="home-brand">
-      <a className="home-wordmark" href="/about">MyBookshelf</a>
-      {layout === 'phone' && <button type="button" ref={settingsButton} className="home-person" aria-label="Settings" aria-haspopup="dialog" aria-expanded={panelOpen} onClick={onOpenPanel}><SettingsGlyph /></button>}
+      <a className="home-wordmark" href="/about"><BrandMark size={22} />MyBookshelf</a>
+      {layout === 'phone' && <button type="button" ref={settingsButton} className="home-person" aria-label={m.home.settings} aria-haspopup="dialog" aria-expanded={panelOpen} onClick={onOpenPanel}><SettingsGlyph /></button>}
     </div>
     {intro}
     <SearchBar {...search} />
+    {belowSearch}
     {(leading || trailing) && <div className="home-meta">
       {leading || <span />}
       {trailing}

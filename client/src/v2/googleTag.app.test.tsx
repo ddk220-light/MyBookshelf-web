@@ -9,8 +9,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { BrowserRouter } from 'react-router-dom';
 import { AnonymousWebApp } from './App';
 import { ANONYMOUS_WEB_STORAGE_KEY } from './localState';
+import { readOneShelfState } from './oneShelfState';
+import { PageSearchAddress, forgetPageSearch } from './pageSearch';
+import { clearSearchMemory } from './searchMemory';
+import { forgetLibraryMarks } from './ui/search/useLibraryMarks';
 import { forgetSuggestionVisit } from './suggestions/useShelfSuggestions';
 import { forgetAccountWarmUp } from './ui/account/AccountEntryGate';
+import { forgetInviteCount } from './ui/shelf/AccountInvite';
 import { ScanDialog, type ScanAnswer } from './ui/scan/ScanDialog';
 
 const LIBRARY = { id: 'koha:anna-centenary-library', name: 'Anna Centenary Library', city: 'Chennai', region: 'Tamil Nadu', country: 'IN', health: 'operational', catalogUrl: 'https://catalog.example.test/',
@@ -23,14 +28,15 @@ const recent = (book: object) => ({ ...book, source: 'direct', viewedAt: '2026-0
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const EMAIL = 'reader@example.org';
 
-type Stub = { search?: () => Response; check?: () => Response; discover?: () => Response; session?: () => unknown };
+type Stub = { search?: () => Response; check?: () => Response; discover?: () => Response; session?: () => unknown; signUp?: () => Response };
 function stubApi({ search = () => json({ kind: 'candidates', candidates: [BOOK, SECOND] }), check = () => json({ answer: 'found', catalogUrl: 'https://catalog.example.test/record/1', catalogLinkKind: 'record' }),
-  discover = () => json({ libraries: [LIBRARY, OTHER], total: 2, nextOffset: null }), session = () => ({ status: 'guest' }) }: Stub = {}) {
+  discover = () => json({ libraries: [LIBRARY, OTHER], total: 2, nextOffset: null }), session = () => ({ status: 'guest' }), signUp = () => json({}) }: Stub = {}) {
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
     if (path.endsWith('/capabilities')) return json({ email: true, google: false, apple: false, canonicalOrigin: window.location.origin });
     if (path.endsWith('/session')) return json(session());
     if (path.endsWith('/sign-in')) return json({ returnTo: '/' });
+    if (path.endsWith('/sign-up')) return signUp();
     if (path.endsWith('/link-info')) return json({ email: EMAIL });
     if (/\/(verify-email|magic-link\/verify|reset-password)$/.test(path)) return json({ signedIn: true, email: EMAIL });
     if (path.endsWith('/libraries/resolve-link')) return json({ library: LIBRARY });
@@ -48,8 +54,18 @@ function seed({ saved = [] as unknown[], viewed = [] as unknown[], libraryId = n
   localStorage.setItem(ANONYMOUS_WEB_STORAGE_KEY, JSON.stringify({ version: 2, selectedLibraryId: libraryId, recentBooks: viewed, savedBooks: saved, savedContent: [] }));
 }
 let queue: any[][] = [];
-/** The events since the test started, as JSON keeps them (a missing parameter is not sent). */
-const events = () => queue.map(([command, name, params]) => { expect(command).toBe('event'); return [name, JSON.parse(JSON.stringify(params))]; });
+/**
+ * The events since the test started, as JSON keeps them (a missing parameter is not sent).
+ * The shelf's account invite, shown whenever a seeded shelf has a book, is counted in HomeScreen.test.tsx.
+ * Every event carries the app language (ui_language, checked here as English); the
+ * tests compare the event's own parameters.
+ */
+const events = () => queue.filter(([, name]) => name !== 'account_invite').map(([command, name, params]) => {
+  expect(command).toBe('event');
+  const { ui_language: language, ...own } = JSON.parse(JSON.stringify(params));
+  expect(language).toBe('en');
+  return [name, own];
+});
 
 // Each visit has its own history entry key, so one test's book open is not another's.
 let visit = 0;
@@ -73,9 +89,9 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear(); sessionStorage.clear();
-  forgetSuggestionVisit(); forgetAccountWarmUp();
+  forgetSuggestionVisit(); forgetAccountWarmUp(); forgetInviteCount();
   // Whatever happened: no search text, ISBN, book, place, email or token.
-  expect(JSON.stringify(queue)).not.toMatch(/wings|fire|ignited|kalam|9788173711466|OL77W|v1:|chennai|13\.08|80\.27|example\.(org|test)|token|secret|hunter2|broken spine/i);
+  expect(JSON.stringify(queue)).not.toMatch(/wings|fire|ignited|kalam|9788173711466|978-81|OL77W|v1:|chennai|13\.08|80\.27|example\.(org|test)|token|secret|hunter2|broken spine/i);
 });
 
 describe('the app', () => {
@@ -185,6 +201,41 @@ describe('the app', () => {
     expect(events().map(([name]) => name)).not.toContain('select_library');
   });
 
+  it('a search typed on a library page: the library, page_search and the search itself, once each and never the text', async () => {
+    seed();
+    for (const address of ['/select/anna-centenary-library#find=wings%20of%20fire', '/select/anna-centenary-library?find=wings+of+fire']) {
+      queue = [];
+      window.history.pushState({ usr: null, key: 'visit' + (visit += 1), idx: 0 }, '', address);
+      const view = render(<StrictMode><BrowserRouter useTransitions={false}><PageSearchAddress /><AnonymousWebApp /></BrowserRouter></StrictMode>);
+      // The address is clean at once: before the tag could read it for a page view.
+      expect(window.location.href).toBe('https://mybookshelf.cloud/select/anna-centenary-library');
+      await screen.findByRole('region', { name: 'Search results' });
+      await settle();
+      expect(window.location.href).toBe('https://mybookshelf.cloud/');
+      const library = { library_id: LIBRARY.id, library_country: 'IN' };
+      const own = events().filter(([name]) => ['select_library', 'page_search', 'book_search'].includes(name as string));
+      expect(own.filter(([name]) => name === 'page_search')).toEqual([['page_search', { ...library, query_kind: 'text' }]]);
+      const searches = own.filter(([name]) => name === 'book_search');
+      expect(searches).toHaveLength(1);
+      expect(searches[0][1]).toMatchObject({ method: 'library_page' });
+      expect(own.filter(([name]) => name === 'select_library').length).toBeLessThanOrEqual(1);
+      expect(JSON.stringify(window.history.state)).not.toMatch(/wings/);
+      view.unmount();
+      forgetPageSearch(); clearSearchMemory(); forgetLibraryMarks();
+    }
+  });
+
+  it('an ISBN typed on a library page is counted as an ISBN, not sent', async () => {
+    seed();
+    stubApi({ search: () => json({ kind: 'exact', book: BOOK }) });
+    window.history.pushState({ usr: null, key: 'visit' + (visit += 1), idx: 0 }, '', '/select/anna-centenary-library#find=978-81-7371-146-6');
+    render(<StrictMode><BrowserRouter useTransitions={false}><PageSearchAddress /><AnonymousWebApp /></BrowserRouter></StrictMode>);
+    await screen.findByRole('group', { name: 'In your library' });
+    await settle();
+    expect(events().filter(([name]) => name === 'page_search')).toEqual([['page_search', { library_id: LIBRARY.id, library_country: 'IN', query_kind: 'isbn' }]]);
+    forgetPageSearch(); clearSearchMemory(); forgetLibraryMarks();
+  });
+
   it('answers shown: each reason, again after Try again; a restored library and the shelf’s own marks are not picks or checks', async () => {
     let answer: object = { answer: 'unknown', reason: 'timeout' };
     stubApi({ check: () => json(answer) });
@@ -210,6 +261,8 @@ describe('the app', () => {
       await settle();
       expect(events().filter(([name]) => name === 'library_check')).toHaveLength(times);
       expect(events().filter(([name]) => name === 'book_open')).toHaveLength(times);
+      // Each answer shown also counts toward the home-screen nudge's "second answer" (a number only).
+      expect(readOneShelfState().answersSeen).toBe(times);
       fireEvent.click(screen.getByRole('link', { name: 'Back' }));
       await screen.findByRole('heading', { name: 'My reading shelf' });
     }
@@ -297,6 +350,39 @@ describe('the app', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
     await screen.findByRole('button', { name: 'Sent' });
     expect(events()).toEqual([['problem_report', {}]]);
+  });
+
+  it('the sign-up form: where it was opened from, each try and how it ended; never the email', async () => {
+    let answer = () => json({ error: { code: 'INTERNAL', message: 'Something went wrong.' } }, 500);
+    stubApi({ signUp: () => answer() });
+    seed();
+    const logIn = open('/app/account/sign-in');
+    fireEvent.click(await screen.findByRole('link', { name: 'Create an account' }));
+    const create = await screen.findByRole('button', { name: 'Create account' });
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: EMAIL } });
+    fireEvent.click(create);
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
+    fireEvent.click(create);
+    await screen.findByRole('button', { name: 'Create account' });
+    await settle();
+    answer = () => json({});
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    await screen.findByRole('heading', { name: 'Check your email' });
+    expect(events()).toEqual([
+      ['sign_up_start', { event_source: 'log_in' }],
+      ['sign_up_submit', { outcome: 'fix_email' }],
+      ['sign_up_submit', { outcome: 'fix_password' }],
+      ['sign_up_submit', { outcome: 'error' }],
+      ['sign_up_submit', { outcome: 'sent' }],
+    ]);
+    logIn.unmount();
+    queue = [];
+    open('/app/account/sign-up');
+    await screen.findByRole('button', { name: 'Create account' });
+    await settle();
+    expect(events()).toEqual([['sign_up_start', { event_source: 'link' }]]);
   });
 
   it('logging in and confirming an email, with no account', async () => {

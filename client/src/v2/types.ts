@@ -43,6 +43,7 @@ export type PublicLibraryPage = {
   total: number;
   nextOffset: number | null;
   nearby?: boolean;
+  closestOnly?: boolean;
   radiusKm?: number;
   area?: Place & { scope: 'locality' | 'district'; requestedRadiusKm: number; radiusKm: number; expanded: boolean };
   attribution?: { label: string; url: string };
@@ -55,6 +56,14 @@ export type Place = { id: string; label: string; lat: number; lon: number; count
 export type LibraryDiscovery = { query?: string; country?: string; region?: string; district?: string; placeId?: string; lat?: number; lon?: number; radiusKm?: number; bounds?: MapBounds; offset?: number };
 export type LibraryAreas = { countries: string[]; regions: string[]; districts: string[]; counts?: { countries: Record<string, number>; regions: Record<string, number>; districts: Record<string, number> } };
 
+export type BookSearchFilters = {
+  title?: string;
+  author?: string;
+  isbn?: string;
+  subject?: string;
+  language?: string;
+};
+
 export type PublicBook = {
   bookKey: string;
   title: string;
@@ -62,7 +71,7 @@ export type PublicBook = {
   metadataStatus?: 'missing' | 'unavailable';
   isbn13?: string;
   workId?: string;
-  searchMatch?: 'spelling';
+  searchMatch?: 'spelling' | 'related';
   editionCount?: number;
   language?: string;
   languages?: string[];

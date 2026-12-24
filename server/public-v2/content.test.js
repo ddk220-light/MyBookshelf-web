@@ -17,7 +17,7 @@ test('content errors stay distinct from circulation errors and preserve public h
   assert.ok(!unavailable.text.includes('internal secret'));
   assert.equal(unavailable.headers['cache-control'],'no-store');
   assert.equal(unavailable.headers['set-cookie'],undefined);
-  assert.equal((await request(app).post('/api/v2/libraries/search').send({query:'Chennai'})).status,200);
+  assert.equal((await request(app).post('/api/v2/libraries/discover').send({query:'Chennai'})).status,200);
 });
 
 test('streaming source progress ends with one committed result or an explicit error, preserving no-store',async()=>{

@@ -18,6 +18,11 @@
 //   node tools/seo/library-shelves.mjs status
 //       Libraries done, in progress and publishable.
 //
+// After run or details, run node tools/seo/india-pages.mjs: a library that
+// reached five found books leaves the tap-to-check list (its page becomes a
+// page of found books at the same address), and a new book with a cover can
+// change some tap-to-check pages' ten books.
+//
 // Gentle by construction: one request at a time per catalog host with a fixed
 // gap (--gap seconds, default 30) after each check, hosts in parallel; the
 // app's robots.txt policy, host gate and access restrictions apply to every
@@ -42,6 +47,7 @@ export const FILES = {
   shelves: resolve(root, 'shared/seo-shelves.json'),
   manifest: resolve(root, 'shared/seo-libraries.json'),
   listed: resolve(root, 'server/data/india-catalogs-listed.json'),
+  india: resolve(root, 'shared/seo-in-libraries.json'),
   phoneTest: resolve(root, 'docs/research/2026-11-library-check-fixes/pixel-results-one-search.csv'),
 };
 const USER_AGENT = 'MyBookshelf/1.0 (web; +https://mybookshelf.cloud/privacy)';
@@ -213,8 +219,12 @@ async function run(options) {
   else if (options.limit) chosen = candidateRows.slice(0, Number(options.limit));
   if (options.skip) { const skip = new Set(String(options.skip).split(',')); chosen = chosen.filter(r => !skip.has(r.id)); }
 
-  // Stable page slugs: the guide's own slug, else a new unique one kept forever.
-  const taken = new Set([...manifest.map(m => m.slug), ...Object.values(data.libraries).map(l => l.slug).filter(Boolean)]);
+  // Stable page slugs: the guide's own slug, else the slug of the library's
+  // tap-to-check page (shared/seo-in-libraries.json, tools/seo/india-pages.mjs),
+  // so its address stays when it reaches five found books, else a new unique
+  // one kept forever. Another library's tap-to-check slug is never taken.
+  const indiaSlugs = new Map(((await readJson(FILES.india, { libraries: [] })).libraries || []).map(item => [item.id, item.slug]));
+  const taken = new Set([...manifest.map(m => m.slug), ...Object.values(data.libraries).map(l => l.slug).filter(Boolean), ...indiaSlugs.values()]);
   let saving = Promise.resolve();
   const save = () => (saving = saving.then(() => writeAtomic(FILES.shelves, serializeShelves(data))));
   const titles = new Map();
@@ -234,7 +244,7 @@ async function run(options) {
     data.libraries[row.id] ||= { checks: {} };
     const record = data.libraries[row.id];
     if (guide) record.slug = guide.slug;
-    if (!record.slug) { record.slug = uniqueSlug([entry.name, entry.city || entry.district || '', entry.region || ''], row.id, taken); taken.add(record.slug); }
+    if (!record.slug) { record.slug = indiaSlugs.get(row.id) || uniqueSlug([entry.name, entry.city || entry.district || '', entry.region || ''], row.id, taken); taken.add(record.slug); }
     record.kind = row.kind || record.kind || 'public';
     work.push({ row, entry, library, host: hostFor(entry), record });
   }

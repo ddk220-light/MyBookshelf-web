@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyChanges, exactKey, looseKey, proposeChanges } from './front-page-proposals.mjs';
+import { applyChanges, exactKey, looseKey, proposeChanges, structuralMemberMatch } from './front-page-proposals.mjs';
 
 // Synthetic data only: the tool reads files, never a host.
 const entry = (platform, slug, name, extra = {}) => ({ slug, name, platform, country: 'US', region: 'New York', city: 'X', baseUrl: 'https://search.owwl.org/',
@@ -42,6 +42,17 @@ test('names: exact means the same letters and digits; loose sets the common word
   assert.equal(exactKey('Eudora Public Library & Annex'), exactKey('EUDORA PUBLIC LIBRARY AND ANNEX'));
   assert.notEqual(exactKey('Avon Free Library'), exactKey('Avon'));
   assert.equal(looseKey('Avon Free Library'), looseKey('Avon'));
+});
+
+test('structural member matching: city-prefixed, bracketed/parenthetical city, and transposed municipality prefixes match deterministically; bare town names never do', () => {
+  assert.equal(structuralMemberMatch('Auburn-Seymour Public Library', { name: 'Seymour Public Library District', city: 'Auburn' }), true);
+  assert.equal(structuralMemberMatch('Tompkins County Public Library [Ithaca]', { name: 'Tompkins County Public Library', city: 'Ithaca' }), true);
+  assert.equal(structuralMemberMatch('Bancroft Public Library (Salem)', { name: 'Bancroft Public Library', city: 'Salem' }), true);
+  assert.equal(structuralMemberMatch('Chester Public Library, Town of', { name: 'Town of Chester Public Library', city: 'Chestertown' }), true);
+  assert.equal(structuralMemberMatch('Burnt Hills - Ballston Community Public Library', { name: 'Ballston Community Public Library', city: 'Burnt Hills' }), true);
+  // Wrong city qualifier or bare town name without "Library" never matches.
+  assert.equal(structuralMemberMatch('Bancroft Public Library (Other)', { name: 'Bancroft Public Library', city: 'Salem' }), false);
+  assert.equal(structuralMemberMatch('Avon', { name: 'Avon Free Library', city: 'Avon' }), false);
 });
 
 test('proposals: clear changes are applied only where the homepage links the entry\'s own catalog host in its family, or the catalog lists the member exactly', () => {

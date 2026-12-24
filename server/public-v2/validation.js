@@ -1,5 +1,6 @@
 import { parsePublicBookKey } from './contracts.js';
 import { validateAndNormalize } from '../services/isbn.js';
+import { normalizeLanguageCode, SUPPORTED_LANGUAGES } from '../services/bookQuery.js';
 
 const MAX_QUERY_LENGTH = 160;
 const MAX_LIBRARY_QUERY_LENGTH = 120;
@@ -95,17 +96,54 @@ export function parsePlaceSearch(body) {
   return { query, ...(country ? { country } : {}) };
 }
 
+function optionalText(value, maximum) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') throw new PublicV2ValidationError();
+  const result = value.trim().replace(/\s+/g, ' ');
+  if (result.length > maximum) throw new PublicV2ValidationError();
+  return result;
+}
+
 export function parseBookSearch(body) {
-  const { query, libraryId, offset } = bodyObject(body);
+  const { query, title, author, isbn, subject, language, libraryId, preferredLibraryId, offset } = bodyObject(body);
   if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000)) throw new PublicV2ValidationError();
-  const normalizedQuery = text(query, MAX_QUERY_LENGTH);
-  // Short numeric strings can be book titles, e.g. "1984" or "2001".
-  const isbnLike = /^[\dXx\s-]+$/.test(normalizedQuery) && /\d/.test(normalizedQuery)
-    && normalizedQuery.replace(/[\s-]/g, '').length >= 10;
-  const isbn13 = isbnLike ? validateAndNormalize(normalizedQuery) : null;
-  return { query: normalizedQuery, isbnLike, isbn13,
+  const normalizedQuery = optionalText(query, MAX_QUERY_LENGTH);
+  const parsedTitle = optionalText(title, MAX_QUERY_LENGTH);
+  const parsedAuthor = optionalText(author, 120);
+  const parsedSubject = optionalText(subject, 120);
+  const parsedIsbnRaw = optionalText(isbn, 32);
+  let parsedLanguage = '';
+  if (language !== undefined && language !== null && language !== '') {
+    const code = normalizeLanguageCode(language);
+    if (!code || !SUPPORTED_LANGUAGES.has(code)) throw new PublicV2ValidationError();
+    parsedLanguage = code;
+  }
+  const hasFilters = Boolean(parsedTitle || parsedAuthor || parsedSubject || parsedIsbnRaw || parsedLanguage);
+  if (!normalizedQuery && !hasFilters) throw new PublicV2ValidationError();
+
+  // Pure ISBN fast-path when only an ISBN was provided (via query or isbn field).
+  const isbnCandidate = parsedIsbnRaw || (!hasFilters ? normalizedQuery : '');
+  const onlyIsbnField = Boolean(parsedIsbnRaw && !normalizedQuery && !parsedTitle && !parsedAuthor && !parsedSubject && !parsedLanguage);
+  const isbnLike = Boolean(isbnCandidate) && (onlyIsbnField
+    || (/^[\dXx\s-]+$/.test(isbnCandidate) && /\d/.test(isbnCandidate) && isbnCandidate.replace(/[\s-]/g, '').length >= 10));
+  const isbn13 = isbnLike ? validateAndNormalize(isbnCandidate) : null;
+  const resolvedPreferred = preferredLibraryId !== undefined && preferredLibraryId !== null && preferredLibraryId !== ''
+    ? parseLibraryResolve({ libraryId: preferredLibraryId }).libraryId
+    : undefined;
+
+  return {
+    query: normalizedQuery,
+    ...(parsedTitle ? { title: parsedTitle } : {}),
+    ...(parsedAuthor ? { author: parsedAuthor } : {}),
+    ...(parsedSubject ? { subject: parsedSubject } : {}),
+    ...(parsedLanguage ? { language: parsedLanguage } : {}),
+    ...(parsedIsbnRaw ? { isbn: parsedIsbnRaw } : {}),
+    isbnLike,
+    isbn13,
     ...(offset !== undefined ? { offset } : {}),
-    ...(libraryId !== undefined ? parseLibraryResolve({ libraryId }) : {}) };
+    ...(libraryId !== undefined ? parseLibraryResolve({ libraryId }) : {}),
+    ...(resolvedPreferred ? { preferredLibraryId: resolvedPreferred } : {}),
+  };
 }
 
 export function parseBookResolve(body) {
@@ -134,13 +172,15 @@ function holdingsBooks(value, maximum) {
   const seen = new Set();
   return value.flatMap((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new PublicV2ValidationError();
-    const { bookKey, isbn13, workId } = item;
+    const { bookKey, isbn13, workId, title } = item;
     if (typeof bookKey !== 'string' || !parsePublicBookKey(bookKey)) throw new PublicV2ValidationError();
     if (isbn13 !== undefined && (typeof isbn13 !== 'string' || validateAndNormalize(isbn13) !== isbn13)) throw new PublicV2ValidationError();
     if (workId !== undefined && (typeof workId !== 'string' || !WORK_ID.test(workId))) throw new PublicV2ValidationError();
+    if (title !== undefined && typeof title !== 'string') throw new PublicV2ValidationError();
+    const cleanTitle = typeof title === 'string' ? title.trim().replace(/\s+/g, ' ').slice(0, 300) : '';
     if (seen.has(bookKey)) return [];
     seen.add(bookKey);
-    return [{ bookKey, ...(isbn13 ? { isbn13 } : {}), ...(workId ? { workId } : {}) }];
+    return [{ bookKey, ...(isbn13 ? { isbn13 } : {}), ...(workId ? { workId } : {}), ...(cleanTitle ? { title: cleanTitle } : {}) }];
   });
 }
 
@@ -195,6 +235,19 @@ export function parseRelatedSuggestions(query) {
   const names = Object.keys(value);
   if (names.length !== 1 || names[0] !== 'book' || typeof value.book !== 'string') throw new PublicV2ValidationError();
   return { bookKey: suggestionBookKey(value.book) };
+}
+
+/**
+ * `GET /suggestions/library?libraryId=<id>`: exactly one `libraryId` parameter
+ * and nothing else, so the CDN caches one public list per library.
+ */
+export function parseLibrarySuggestions(query) {
+  const value = query && typeof query === 'object' && !Array.isArray(query) ? query : {};
+  const names = Object.keys(value);
+  if (names.length !== 1 || names[0] !== 'libraryId' || typeof value.libraryId !== 'string' || !LIBRARY_ID.test(value.libraryId)) {
+    throw new PublicV2ValidationError();
+  }
+  return { libraryId: value.libraryId };
 }
 
 /** `{ event: 'opened' | 'saved', bookKey }`, returned as `{ event, bookKeys }`. */

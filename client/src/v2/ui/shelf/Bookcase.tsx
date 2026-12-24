@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useMessages } from '../../i18n';
 import { holdingsLabel, useHoldingsStore } from '../../holdings';
+import { getCachedReviewSummary, useReviewSummariesForBooks } from '../../reviews/reviewApi';
 import { shelfBadge, type ShelfEntry } from '../home/shelfItems';
 import { BookCover3D } from './BookCover3D';
 import { BOOKS_PER_BAY, bayRows, initialBayCount } from './shelfLayout';
@@ -29,7 +31,8 @@ export function Bay({ children, className = '', shadow = true }: { children?: Re
  * technology: the book's name already ends ", suggested".
  */
 function SuggestedLabel() {
-  return <span className="suggested-label" aria-hidden="true">Suggested</span>;
+  const m = useMessages();
+  return <span className="suggested-label" aria-hidden="true">{m.shelf.suggested}</span>;
 }
 
 /**
@@ -51,6 +54,11 @@ export function Bookcase({ entries, libraryName, perBay = BOOKS_PER_BAY, openKey
   motion?: ReadonlyMap<string, SuggestionMotion> }) {
   const holdings = useHoldingsStore();
   useSyncExternalStore(holdings.subscribe, holdings.version, holdings.version);
+  const reviewTargets = useMemo(
+    () => entries.filter(e => !e.held && e.kind === 'book').map(e => ({ bookKey: e.key, workId: e.book?.workId })),
+    [entries],
+  );
+  useReviewSummariesForBooks(reviewTargets);
   const rows = bayRows(entries, perBay);
   const [extra, setExtra] = useState(0);
   const shown = initialBayCount(entries.length, perBay) + extra;
@@ -71,10 +79,12 @@ export function Bookcase({ entries, libraryName, perBay = BOOKS_PER_BAY, openKey
         if (entry.held) return <li key={entry.key} aria-hidden="true" />;
         const found = Boolean(libraryName && shelfBadge(entry, holdings));
         const label = libraryName && entry.kind === 'book' ? holdingsLabel(found ? 'found' : holdings.get(entry.key)) : undefined;
+        const summary = entry.kind === 'book' ? getCachedReviewSummary(entry.key, entry.book?.workId) : undefined;
         return <li key={entry.key}>
           <BookCover3D entry={entry} open={entry.key === openKey} motion={motion?.get(entry.key)}
-            libraryName={found ? libraryName : null} status={label} />
-          {label && <span className="cover-answer" aria-hidden="true">{label}</span>}
+            libraryName={found ? libraryName : null} status={label}
+            ratingAvg={summary?.ratingAvg} ratingCount={summary?.count} />
+          {label && <span className="cover-answer" data-found={found ? 'true' : undefined} aria-hidden="true">{label}</span>}
           {entry.suggested && <SuggestedLabel />}
         </li>;
       })}</ul>

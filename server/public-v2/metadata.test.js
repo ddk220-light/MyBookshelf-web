@@ -128,3 +128,32 @@ test('an edition profile for a search result uses that result, without resolving
   assert.equal(await service.summary('v1:openlibrary:OL1W'), null);
   assert.equal(resolutions, 1);
 });
+
+test('metadata search forwards closestOnly, related match tags, and bounded preferredLibraryId catalog fallback', async () => {
+  let catalogCalled = 0;
+  const service = createPublicBookService({
+    searchByText: async () => ({
+      books: [{ source: 'openlibrary', source_id: 'OL99999W', workId: 'OL99999W', title: 'Fallback Book', authors: ['Author'], searchMatch: 'related' }],
+      nextOffset: null,
+      closestOnly: true,
+    }),
+    catalogs: {
+      supports: () => true,
+      search: async (libId, q) => {
+        catalogCalled++;
+        assert.equal(libId, 'koha:anna-centenary-library');
+        assert.equal(q, 'rare tamil book');
+        return {
+          kind: 'candidates',
+          candidates: [{ bookKey: 'v1:catalog:koha%3Aanna-centenary-library:123', title: 'Rare Tamil Book', authors: ['Local Author'] }],
+        };
+      },
+      resolve: async () => null,
+    },
+  });
+  const result = await service.search({ query: 'rare tamil book', preferredLibraryId: 'koha:anna-centenary-library', isbnLike: false, isbn13: null });
+  assert.equal(catalogCalled, 1);
+  assert.equal(result.closestOnly, true);
+  assert.equal(result.candidates[0].searchMatch, 'related');
+  assert.equal(result.candidates[1].bookKey, 'v1:catalog:koha%3Aanna-centenary-library:123');
+});

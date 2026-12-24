@@ -1,4 +1,5 @@
 import { useState, type InputHTMLAttributes } from 'react';
+import { useMessages } from '../../i18n';
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { id: string; name: string };
 
@@ -10,9 +11,10 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { id: string;
  */
 export function PasswordInput({ id, name, className, ...input }: Props) {
   const [shown, setShown] = useState(false);
+  const a = useMessages().account;
   return <div className={'password-input' + (className ? ' ' + className : '')}>
     <input {...input} id={id} name={name} type={shown ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
-    <button type="button" className="password-eye" aria-label={shown ? 'Hide password' : 'Show password'} aria-pressed={shown} aria-controls={id}
+    <button type="button" className="password-eye" aria-label={shown ? a.hidePassword : a.showPassword} aria-pressed={shown} aria-controls={id}
       onClick={() => setShown(value => !value)}>
       {shown ? <EyeOffGlyph /> : <EyeGlyph />}
     </button>

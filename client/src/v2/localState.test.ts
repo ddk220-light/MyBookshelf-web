@@ -15,6 +15,7 @@ import {
   writeAnonymousWebState,
   keepUnchanged,
 } from './localState';
+import { LANGUAGE_STORAGE_KEY } from './i18n';
 import { READING_LIGHT_STORAGE_KEY } from './readingLight';
 import { DOG_ANIMATION_STORAGE_KEY } from './localState';
 
@@ -112,10 +113,12 @@ describe('anonymous browser state', () => {
     writeAnonymousWebState(withSelectedLibrary(readAnonymousWebStateWithStatus().state, 'bc:smcl'));
     localStorage.setItem(READING_LIGHT_STORAGE_KEY, 'lamplight');
     localStorage.setItem(DOG_ANIMATION_STORAGE_KEY, 'true');
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, 'ta');
     clearAnonymousWebState();
     expect(localStorage.getItem(ANONYMOUS_WEB_STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem(READING_LIGHT_STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem(DOG_ANIMATION_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBeNull();
   });
 
   const BOOK = { bookKey: 'v1:isbn:9780553418026', title: 'The Martian', authors: ['Andy Weir'] };

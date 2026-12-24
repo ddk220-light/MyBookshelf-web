@@ -92,7 +92,7 @@ describe('the merge and the pick', () => {
     const candidates = mergeCandidates([newest, older], saved);
     expect(keys(candidates).slice(0, 2)).toEqual(['v1:openlibrary:OL2W', 'v1:openlibrary:OL3W']);
     // The seed list follows (its Wings of Fire is left out too: the saved edition's title and author).
-    expect(keys(candidates).slice(2)).toEqual(SEED_KEYS.slice(1));
+    expect(keys(candidates).slice(2)).toEqual(SEED_KEYS.filter(key => key !== 'v1:openlibrary:OL1037811W'));
     expect(CANDIDATE_LIMIT).toBe(HOLDINGS_LOOKUP_LIMIT);
     expect(HOLDINGS_LOOKUP_LIMIT).toBe(100);
     const many = Array.from({ length: 3 }, (_, list) => Array.from({ length: 40 }, (_, index) => related(1000 + list * 100 + index)));
@@ -212,5 +212,28 @@ describe('the server source', () => {
     expect(isSuggestionKey('v1:isbn:' + isbn(2))).toBe(true);
     expect(isSuggestionKey('v1:catalog:koha:x:1')).toBe(false);
     expect(localStorage.length + sessionStorage.length).toBe(0);
+  });
+
+  it('prioritizes library-backed popular suggestions behind related books found in the library, and fails open', async () => {
+    const libBook: SuggestedBook = { bookKey: 'v1:openlibrary:OL500W', workId: 'OL500W', title: 'Popular Library Read', authors: ['Popular Author'] };
+    const relFound = related(10);
+    const relOther = related(11);
+    vi.stubGlobal('fetch', vi.fn((path: string, init: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      if (path.startsWith('/api/v2/suggestions/library?')) return Promise.resolve(json({ books: [libBook] }));
+      if (path.startsWith(RELATED_PATH)) return Promise.resolve(json({ books: [relFound, relOther] }));
+      if (path === '/api/v2/holdings/lookup') {
+        return Promise.resolve(json({
+          answers: Object.fromEntries(body.books.map((item: { bookKey: string }) => [item.bookKey, item.bookKey === relFound.bookKey ? 'found' : 'not_found'])),
+        }));
+      }
+      return Promise.resolve(json({ error: { code: 'NOT_FOUND', message: 'Not found.' } }, 404));
+    }));
+    const result = await load({ savedBooks: [], recentBooks: [book('v1:openlibrary:OL3W', 5)], libraryId: 'koha:anna-centenary-library' });
+    // Order: related books found in library -> library-backed popular books -> other related -> seed
+    expect(result.slice(0, 3).map(b => b.bookKey)).toEqual([relFound.bookKey, libBook.bookKey, relOther.bookKey]);
+    expect(result[0].foundIn).toBe('koha:anna-centenary-library');
+    expect(result[1].foundIn).toBe('koha:anna-centenary-library');
+    expect(result[2].foundIn).toBeUndefined();
   });
 });

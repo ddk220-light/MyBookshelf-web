@@ -14,7 +14,7 @@ if (root.status !== 0) process.exit(1);
 const result = spawnSync('git', [
   'diff', '--quiet', previous, current, '--',
   'client', 'server', 'package.json', 'package-lock.json', '.npmrc', '.nvmrc',
-  'vercel.json', '.vercelignore', 'tools/deployment', 'tools/seo', 'shared',
+  'vercel.json', '.vercelignore', 'tools/deployment', 'tools/seo', 'shared', 'docs/guides',
   'data/india-administrative-aliases.json', 'data/library-presentation-reviews.json', 'data/library-selection-aliases.json',
 ], { cwd: root.stdout.trim(), stdio: 'ignore' });
 console.log(result.status === 0 ? 'Skipping web: only unrelated files changed.' : 'Building web: relevant changes or unavailable history.');

@@ -65,6 +65,25 @@ test.describe('One-shelf home', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
+  // Tamil and Hindi are approved in review.json: ?lang=ta switches directly in
+  // production, persists across reload, and the switcher returns to English.
+  test('language: ?lang=ta switches to Tamil, keeps it on reload, and the switcher goes back to English', async ({ page }) => {
+    await setup(page);
+    await page.goto('/?lang=ta');
+    await expect(page.getByRole('heading', { name: 'தேடத் தொடங்குங்கள்' })).toBeVisible();
+    await expect(page).toHaveURL(/\/\/[^/]+\/$/);
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe('ta');
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'தேடத் தொடங்குங்கள்' })).toBeVisible();
+    const switcher = page.getByRole('group', { name: 'மொழி' });
+    await expect(switcher.getByRole('button', { name: 'தமிழ்' })).toHaveAttribute('aria-pressed', 'true');
+    expect((await axe(page)).violations).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await switcher.getByRole('button', { name: 'English' }).click();
+    await expect(page.getByRole('heading', { name: 'Ready to search' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
+  });
+
   test('shelf in use: covers, library badge, Viewed before, invite, list view', async ({ page }) => {
     const saved = Array.from({ length: 8 }, (_, index) => book(index + 1));
     await setup(page, { saved, recent: [book(20), book(21), book(22)], libraryId: LINKED_LIBRARY.id, found: [saved[7].bookKey] });
@@ -145,14 +164,14 @@ test.describe('One-shelf home', () => {
     await expect(page).toHaveURL(/\/\/[^/]+\/$/);
 
     await person.click();
-    await panel.getByRole('button', { name: 'Lamplight' }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-reading-light', 'lamplight');
+    await expect(panel.getByRole('group', { name: 'Reading light' })).toHaveCount(0);
+    await expect(page.locator('html')).toHaveAttribute('data-reading-light', 'daylight');
     await page.mouse.click(370, 400);
     await expect(panel).toBeHidden();
   });
 
-  for (const light of ['lamplight', 'ink']) test(`${light} stays legible`, async ({ page }) => {
-    await setup(page, { saved: [book(1), book(2), book(3), book(4)], recent: [book(9)], libraryId: LINKED_LIBRARY.id, light, found: [book(1).bookKey] });
+  test('Printed Monograph stays legible', async ({ page }) => {
+    await setup(page, { saved: [book(1), book(2), book(3), book(4)], recent: [book(9)], libraryId: LINKED_LIBRARY.id, found: [book(1).bookKey] });
     await page.goto('/');
     await expect(page.locator('.cover-badge-library')).toHaveCount(1);
     expect((await new AxeBuilder({ page }).withRules(['color-contrast']).analyze()).violations).toEqual([]);
@@ -269,6 +288,8 @@ test.describe('One-shelf search', () => {
     await expect(page).toHaveURL(/\/app\/books\//);
     await page.goBack();
     await expect(results.getByRole('link')).toHaveCount(2);
+    // The search's own verdict stands: what the book's page learned about one book does not turn it into "couldn't check".
+    await expect(page.locator('.results-verdict')).toHaveText('Not found in ' + LINKED_LIBRARY.name + '’s catalog for this search. Open a book to check it by itself.');
     await expect(page.getByRole('searchbox', { name: 'Search for a book' })).toHaveValue('innovator');
     expect(queries).toHaveLength(1);
 

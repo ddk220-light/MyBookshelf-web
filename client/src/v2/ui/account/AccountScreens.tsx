@@ -98,6 +98,7 @@ export function AccountPage() {
           <span className="account-row-label">Your reading shelf</span>
           <span className="account-row-value">{plural(saved, 'saved book', 'saved books')} · {viewed} viewed</span>
         </div>
+        <Link className="account-row-action" to="/app/reviews">Reviews</Link>
       </div>
     </section>
     {failureAlert(problem, () => { void cancelChange(); })}
@@ -285,7 +286,7 @@ export function DeleteAccountPage() {
         <li>Your Viewed before list</li>
         <li>The copy of your reading shelf kept in this browser</li>
       </ul>
-      <p>You’ll be logged out on every device right away. Live account data is scheduled for removal within 24 hours.</p>
+      <p>You’ll be logged out on every device right away. Live account data is scheduled for removal within 30 days.</p>
     </section>
     <section className="account-kept-list" aria-labelledby="kept-briefly">
       <h2 id="kept-briefly">What stays for a short time</h2>

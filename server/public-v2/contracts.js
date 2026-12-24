@@ -131,6 +131,12 @@ export const PUBLIC_V2_ERROR_CODES = Object.freeze([
   'CATALOG_EXACT_ISBN_REQUIRED',
   'CATALOG_TITLE_SEARCH_REQUIRED',
   'CATALOG_QUERY_UNSUPPORTED',
+  // Book alerts (catalog-store/alerts.js).
+  'INVALID_EMAIL',
+  'ALERT_NOT_OFFERED',
+  // Book reviews (catalog-store/reviews.js).
+  'REVIEW_NOT_FOUND',
+  'REVIEW_FORBIDDEN',
 ]);
 
 export function publicError(code, message) {

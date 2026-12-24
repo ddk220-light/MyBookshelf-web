@@ -1,7 +1,8 @@
-import { cachedTask, catalogOperation, enqueueTask, getText, peekCachedTask } from './http.js';
+import { abortableSleep, cachedTask, catalogOperation, getText, operationDeadline, peekCachedTask } from './http.js';
 import { createRefusalLatch } from './refusalLatch.js';
-import { firstIsbn } from './catalogMarkup.js';
+import { firstIsbn, withoutLeadingArticle } from './catalogMarkup.js';
 import { cleanAuthor, cleanTitle } from './catalogText.js';
+import { sanitizeCatalogTerm } from './connectorBase.js';
 import { validateAndNormalize } from '../isbn.js';
 import isbnRanges from './egranthalaya-isbn-ranges.json' with { type: 'json' };
 
@@ -320,8 +321,6 @@ export function setEmptyRecordRetryDelayForTests(ms) {
   emptyRecordRetryMs = ms;
 }
 
-const sleep = ms => new Promise(resolve => { setTimeout(resolve, ms); });
-
 function detailUrlFor(recordId) {
   const url = new URL('/OPAC/Details.aspx', ORIGIN);
   for (const [name, value] of Object.entries({ ctr: recordId, isChecked: 'false', cluster: '', library: '' })) url.searchParams.set(name, value);
@@ -344,7 +343,7 @@ async function readRecordPage(recordId, { url, cookie, options }) {
   const operation = catalogOperation();
   if ((operation && operation.requests >= operation.maxRequests)
       || (options.deadlineAt != null && Date.now() + emptyRecordRetryMs + 2_000 >= options.deadlineAt)) return { html, cookie, empty: true };
-  await sleep(emptyRecordRetryMs);
+  await abortableSleep(emptyRecordRetryMs);
   try { html = await read(); }
   catch (error) {
     // The first read already answered; a failed second read adds nothing.
@@ -538,7 +537,11 @@ async function checkSearchedTitles() {
 }
 
 function searchOptions(deadlineAt) {
-  return { deadlineAt, maxResponseBytes: MAX_RESPONSE_BYTES, redirect: 'manual', retries: 0 };
+  return {
+    deadlineAt, maxResponseBytes: MAX_RESPONSE_BYTES, redirect: 'manual', retries: 0,
+    beforeSend: blocked,
+    onResponse: response => { if (BLOCKED_STATUSES.has(response.status)) refusedOrigins.add(ORIGIN); },
+  };
 }
 
 // One member search with both spellings of the ISBN's shared digits (plain
@@ -551,17 +554,17 @@ export async function checkAvailability(library, value) {
   if (!isbn) throw providerError('CATALOG_EXACT_ISBN_REQUIRED', 'e-Granthalaya availability requires a valid ISBN');
   const { url, libraryCode } = configuration(library);
   blocked();
-  const deadlineAt = Date.now() + TIMEOUT_MS;
+  const deadlineAt = operationDeadline(TIMEOUT_MS);
   const key = `availability:egranthalaya:member:${library.egranthalayaCluster}:${libraryCode}:${isbn}`;
   // Only the parsed result is kept (record IDs and format), never pages.
-  const result = await cachedTask(key, () => enqueueTask(`provider:egranthalaya:${ORIGIN}`, async () => {
+  const result = await cachedTask(key, async () => {
     const queries = isbnQueries(isbn);
     const html = await memberSearch(url, libraryCode,
       { query: queries.join(' '), field: 'ALL', boolean: queries.length > 1 ? 'OR' : 'LIKE' }, searchOptions(deadlineAt));
     const parsed = parseSearch(html, { isbn, libraryCode, multipleRecords: true });
     if (!parsed) throw providerError('CATALOG_UNRECOGNIZED', 'e-Granthalaya search scope or result markup was not recognized');
     return parsed;
-  }, { deadlineAt }), { deadlineAt, ttlMs: 5 * 60_000 });
+  }, { deadlineAt, ttlMs: 5 * 60_000 });
   blocked();
   if (result.kind === 'records') {
     const format = result.records[0]?.format || 'Book';
@@ -599,10 +602,12 @@ function parseCatalogSearchRows(html, libraryCode) {
     if (!recordId || !title) continue;
     const author = rowAuthor(spanById(clean, `Repeater1_Lbl_Authors_${index}`));
     const copies = spanById(clean, `Repeater1_Lbl_Holding_Info_${index}`)?.match(/^Total Copy\(ies\):\s*(\d{1,5})$/i);
+    const format = spanById(clean, `Repeater1_Lbl_Format_${index}`)?.replace(/^Format\/Medium:\s*/i, '').trim() || '';
     const isbnText = spanById(clean, `Repeater1_ISBNLbl_${index}`);
     // Every ISBN the row shows (a record can list several).
     const isbns = [...new Set((String(isbnText || '').match(/\b(?:97[89](?:[\s-]*\d){10}|\d(?:[\s-]*\d){8}[\s-]*[\dXx])\b/g) || []).map(validateAndNormalize).filter(Boolean))];
     books.push({ recordId, title, authors: author ? [author] : [], isbn: firstIsbn(isbnText), ...(isbns.length > 1 ? { isbns } : {}),
+      ...(format ? { format } : {}),
       ...(copies ? { totalCopies: Number(copies[1]) } : {}) });
   }
   if (Number(count[1]) && !books.length) throw providerError('CATALOG_UNRECOGNIZED', 'Catalog records missing');
@@ -631,8 +636,8 @@ const queryKey = value => String(value || '').normalize('NFC').toLocaleLowerCase
 // A title search is therefore both, with rows merged by record ID (TITLE rows
 // first), and the main-title retry on a clean zero.
 function titleSearch(library, query) {
-  const { url, libraryCode } = configuration(library), deadlineAt = Date.now() + TIMEOUT_MS;
-  return cachedTask(`egranthalaya:search:${library.egranthalayaCluster}:${libraryCode}:${queryKey(query)}`, () => enqueueTask(`provider:egranthalaya:${ORIGIN}`, async () => {
+  const { url, libraryCode } = configuration(library), deadlineAt = operationDeadline(TIMEOUT_MS);
+  return cachedTask(`egranthalaya:search:${library.egranthalayaCluster}:${libraryCode}:${queryKey(query)}`, async () => {
     blocked();
     // eG displays title, subtitle and parallel title together, but its LIKE
     // search indexes those fields separately. Retry a clean zero once with
@@ -656,7 +661,7 @@ function titleSearch(library, query) {
     // This member-scoped search confirms each row's record in this library.
     for (const book of books) await cachedTask(searchRowKey(library, libraryCode, book.recordId), () => book, { ttlMs: SEARCH_ROW_TTL_MS });
     return { books, hasMore };
-  }, { deadlineAt }), { deadlineAt, ttlMs: 5 * 60_000 });
+  }, { deadlineAt, ttlMs: 5 * 60_000 });
 }
 
 // Title discovery and the title half of a book check (see titleSearch).
@@ -676,27 +681,50 @@ export async function searchCatalog(library, query) {
 
 // The one library search (libraryBookSearch.js, providers/index.js): one
 // search of this member's catalog in the form's "search in" field ALL (any
-// field); 'TITLE' here would search titles only. The search names the member
-// (DDL_Library), so every row is a record of this library. The kept public
-// form (memberForm) is the only other request.
+// field); when ALL returns a clean 0 and budget/deadline allow, falls back to
+// TITLE so shared cluster holdings are also found. The search names the member
+// (DDL_Library), so every row is a record of this library.
 const SEARCH_FIELD = 'ALL';
-function memberRows(library, search) {
-  const { url, libraryCode } = configuration(library), deadlineAt = Date.now() + TIMEOUT_MS;
-  return cachedTask(`egranthalaya:rows:${library.egranthalayaCluster}:${libraryCode}:${search.field}:${queryKey(search.query)}`, () => enqueueTask(`provider:egranthalaya:${ORIGIN}`, async () => {
+function hasRequestBudget() {
+  for (let scope = catalogOperation(); scope; scope = scope.parent) {
+    if (scope.requests >= scope.maxRequests) return false;
+  }
+  return true;
+}
+function memberRows(library, search, deadlineAt = operationDeadline(TIMEOUT_MS)) {
+  const { url, libraryCode } = configuration(library);
+  return cachedTask(`egranthalaya:rows:${library.egranthalayaCluster}:${libraryCode}:${search.field}:${queryKey(search.query)}`, async () => {
     blocked();
     const rows = parseCatalogSearchRows(await memberSearch(url, libraryCode, search, searchOptions(deadlineAt)), libraryCode);
     return rows.map(book => ({ ...book, observation: { outcome: 'in_catalog', matchKind: 'verified_work', recognizedExact: true,
       locations: [{ name: library.name, status: 'unknown' }] } }));
-  }, { deadlineAt }), { deadlineAt, ttlMs: 5 * 60_000 });
+  }, { deadlineAt, ttlMs: 5 * 60_000 });
 }
 export async function librarySearch(library, term) {
-  return memberRows(library, { query: String(term || '').slice(0, 160), field: SEARCH_FIELD });
+  const deadlineAt = operationDeadline(TIMEOUT_MS);
+  const raw = String(term || '').trim();
+  const isIsbn = Boolean(validateAndNormalize(raw));
+  const cleaned = isIsbn ? raw.slice(0, 160) : withoutLeadingArticle(sanitizeCatalogTerm(raw));
+  const query = (cleaned || raw).slice(0, 160);
+  const rows = await memberRows(library, { query, field: SEARCH_FIELD }, deadlineAt);
+  if (rows.length || isIsbn || !hasRequestBudget() || Date.now() + 2_000 >= deadlineAt) return rows;
+  // Many Indian e-Granthalaya records omit apostrophes ("Philosophers Stone")
+  // or store spaces instead of hyphens ("Half Blood Prince"). Fold them on the
+  // fallback TITLE check when present so SQL LIKE matches stored titles.
+  const folded = query
+    .replace(/(?<=[\p{L}\p{M}])['\u2018\u2019\u02bc](?=[\p{L}\p{M}])/gu, '')
+    .replace(/(?<=[\p{L}\p{N}])-(?=[\p{L}\p{N}])/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const titleRows = await memberRows(library, { query: folded || query, field: 'TITLE' }, deadlineAt);
+  if (titleRows.length || folded === query || !hasRequestBudget() || Date.now() + 2_000 >= deadlineAt) return titleRows;
+  return memberRows(library, { query, field: 'TITLE' }, deadlineAt);
 }
 
 export async function resolveCatalogRecord(library, recordId) {
   if (!/^\d{1,20}$/.test(recordId)) throw providerError('CATALOG_UNRECOGNIZED', 'Invalid catalog record');
-  const { url, libraryCode } = configuration(library), deadlineAt = Date.now() + TIMEOUT_MS;
-  return cachedTask(`egranthalaya:record:${library.egranthalayaCluster}:${libraryCode}:${recordId}`, () => enqueueTask(`provider:egranthalaya:${ORIGIN}`, sessionTask(url, async ({ open }) => {
+  const { url, libraryCode } = configuration(library), deadlineAt = operationDeadline(TIMEOUT_MS);
+  return cachedTask(`egranthalaya:record:${library.egranthalayaCluster}:${libraryCode}:${recordId}`, sessionTask(url, async ({ open }) => {
     blocked();
     const options = searchOptions(deadlineAt);
     // A record page needs an anonymous session from the member's own page.
@@ -745,7 +773,7 @@ export async function resolveCatalogRecord(library, recordId) {
       || { outcome: 'in_catalog', locations: [{ name: library.name, status: 'unknown' }] };
     return { recordId, title, authors: [rowAuthor(spanById(html, 'Lbl_AUTHOR'))].filter(Boolean), isbn: firstIsbn(spanById(html, 'Lbl_ISBN')),
       observation: { ...observation, matchKind: 'verified_work', recognizedExact: true } };
-  }), { deadlineAt }), { deadlineAt });
+  }), { deadlineAt });
 }
 
 // The ISBN's shared digits in its plain and hyphenated spellings (see

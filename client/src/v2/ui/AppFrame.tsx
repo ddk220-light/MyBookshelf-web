@@ -2,11 +2,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { BookNavigation } from '../bookNavigation';
-import { readReadingLightPreference, writeReadingLight, APPEARANCE_STORAGE_KEY, READING_LIGHT_STORAGE_KEY, type ReadingLightPreference } from '../readingLight';
+import { type ReadingLightPreference } from '../readingLight';
 import { ReadingLightContext, useReadingLight } from './readingLightContext';
 import { useLibrary } from '../context';
 import { Notice } from './Notice';
-import { uiMessages as m } from '../uiMessages';
+import { useMessages } from '../i18n';
 import { ConfirmDialog } from './ConfirmDialog';
 import {AccountNotice} from './account/AccountNotice';
 import { DeskLayout } from './desk/DeskLayout';
@@ -14,7 +14,7 @@ import { isDeskPath, isSlotPath, useLayoutMode } from './desk/layoutMode';
 
 // One-shelf pages that carry their own "Back" and set their own title: the
 // side panel's pages and the account screens (plan Phase 9).
-const PANEL_PAGE = /^\/app\/(report|privacy|terms|about|settings\/account(\/(email|password|delete))?|account\/[a-z-]+)$/;
+const PANEL_PAGE = /^\/app\/(reviews|report|privacy|terms|about|help|settings\/account(\/(email|password|delete))?|account\/[a-z-]+)$/;
 
 export const ROOT_TITLE = 'MyBookshelf — Find out if your library has a book';
 
@@ -27,33 +27,22 @@ export { useReadingLight };
 // shelf screen is drawn by the desk layout too, with nothing added, so that
 // the shelf stays drawn as it is when the window crosses 640 px.
 export function AppFrame({ children }: { children: ReactNode }) {
-  const { storageNotice, recoveryMode, reloadShelf, startNewShelf, removedLibraryNotice, removedBook, undoRemoval, reportStorageFailure } = useLibrary();
+  const { storageNotice, recoveryMode, reloadShelf, startNewShelf, removedLibraryNotice, removedBook, undoRemoval } = useLibrary();
+  const m = useMessages();
   const [resetting, setResetting] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   const screen = useRef<HTMLElement | null>(null);
   const mode = useLayoutMode();
   const desk = mode !== 'phone' && isDeskPath(location.pathname);
-  const [preference, setLightState] = useState<ReadingLightPreference>(() => readReadingLightPreference());
-  useEffect(() => {
-    const update = (event: StorageEvent) => {
-      if (event.key === null || event.key === APPEARANCE_STORAGE_KEY || event.key === READING_LIGHT_STORAGE_KEY)
-        setLightState(readReadingLightPreference());
-    };
-    window.addEventListener('storage', update);
-    return () => window.removeEventListener('storage', update);
-  }, []);
-  // Plan section 9, row 16: until Lamplight is designed, a reader with no
-  // explicit choice gets Daylight rather than following the device.
-  const light = preference === 'system' ? 'daylight' : preference;
-  const setLight = useCallback((next: ReadingLightPreference) => {
-    setLightState(next);
-    if (!writeReadingLight(next)) reportStorageFailure();
-  }, [reportStorageFailure]);
+  // Option A (Printed Monograph) is the single light theme for now; Option D dark mode comes later.
+  const light = 'daylight' as const;
+  const preference: ReadingLightPreference = 'daylight';
+  const setLight = useCallback((_next: ReadingLightPreference) => {}, []);
   useEffect(() => {
     document.documentElement.dataset.light = light;
     document.documentElement.dataset.readingLight = light;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light === 'daylight' ? '#faf7f1' : light === 'ink' ? '#f6f7f9' : '#15120f');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#ffffff');
   }, [light]);
   useEffect(() => {
     if (!location.hash) {
@@ -110,14 +99,14 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const frame = <ReadingLightContext.Provider value={{ light, preference, setLight }}>
     <div className="app-backdrop">
       <div className={`app-frame one-shelf-frame${location.pathname.startsWith('/app/books/') ? ' book-mode' : ''}${location.pathname.startsWith('/app/account/') ? ' account-entry-mode' : ''}${desk ? ' desk-frame' : ''}`}>
-        <a className="desktop-skip" href="#main-content">{m.skipToContent}</a>
+        <a className="desktop-skip" href="#main-content">{m.frame.skipToContent}</a>
         {desk || location.pathname === '/' ? <DeskLayout mode={desk ? mode : 'phone'} notices={notices}>{desk && isSlotPath(location.pathname) ? children : null}</DeskLayout>
           : <main id="main-content" ref={screen} className="app-screen" tabIndex={-1}>
-            {location.pathname !== '/' && !location.pathname.startsWith('/app/books/') && !PANEL_PAGE.test(location.pathname) && <Link className="one-shelf-back" to="/"><span aria-hidden="true">‹</span> My reading shelf</Link>}
+            {location.pathname !== '/' && !location.pathname.startsWith('/app/books/') && !PANEL_PAGE.test(location.pathname) && <Link className="one-shelf-back" to="/"><span aria-hidden="true">‹</span> {m.frame.myReadingShelf}</Link>}
             {notices}
             {children}
           </main>}
-        {removedBook && <div className="undo-notice" role="status"><span>Removed {removedBook.title}</span><button onClick={undoRemoval}>Undo</button></div>}
+        {removedBook && <div className="undo-notice" role="status"><span>{m.frame.removed(removedBook.title)}</span><button onClick={undoRemoval}>{m.common.undo}</button></div>}
         <ConfirmDialog open={resetting} title="Start a new reading shelf?" body={<p>This replaces the reading shelf saved in this browser. The original contents cannot be recovered after this.</p>} confirmLabel="Start a new reading shelf" onConfirm={async() => { await startNewShelf(); setResetting(false); }} onCancel={() => setResetting(false)} />
       </div>
     </div>

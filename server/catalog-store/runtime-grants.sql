@@ -25,6 +25,29 @@ DO $$ BEGIN
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO catalog_runtime;
     REVOKE ALL ON usage_daily_totals, catalog_schema_migrations FROM catalog_runtime;
     REVOKE SELECT ON usage_events, problem_reports, library_request_contacts FROM catalog_runtime;
+    -- Book alerts (migration 005): the runtime adds, confirms and stops them.
+    -- It never reads the email column: the address it mails is the one in the
+    -- request it is answering.
+    REVOKE SELECT ON book_alerts FROM catalog_runtime;
+    GRANT SELECT (id, email_digest, library_id, library_name, book_key, book_title, status, confirm_digest, created_at, confirmed_at, next_check_at, expires_at),
+      INSERT, UPDATE (email, status, confirm_digest, created_at, confirmed_at, next_check_at, expires_at), DELETE ON book_alerts TO catalog_runtime;
+    -- Popular books pre-index (migration 006): runtime reads only.
+    IF to_regclass('public.popular_books') IS NOT NULL THEN
+      GRANT SELECT ON popular_books, preindex_libraries, popular_holdings TO catalog_runtime;
+    END IF;
+    -- Book reviews (migration 008): the runtime reads public fields and matches
+    -- `edit_token_hash` in WHERE clauses, updates editable fields + helpful_count
+    -- + owner_user_id claims, and deletes a reader's own review.
+    REVOKE ALL ON book_reviews, book_review_helpful FROM catalog_runtime;
+    GRANT SELECT (id, book_key, work_id, edition_isbn13, book_title, book_authors, book_cover_url, rating, reviewer_name,
+      review_body, highlight_quote, vibe_tags, has_spoilers, borrowed_library_id, borrowed_library_name,
+      helpful_count, edit_token_hash, owner_user_id, created_at, updated_at),
+      INSERT,
+      UPDATE (work_id, edition_isbn13, book_title, book_authors, book_cover_url, rating, reviewer_name,
+        review_body, highlight_quote, vibe_tags, has_spoilers, borrowed_library_id, borrowed_library_name,
+        helpful_count, owner_user_id, updated_at),
+      DELETE ON book_reviews TO catalog_runtime;
+    GRANT SELECT, INSERT, DELETE ON book_review_helpful TO catalog_runtime;
   END IF;
 
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'catalog_worker') THEN
@@ -38,6 +61,13 @@ DO $$ BEGIN
     GRANT UPDATE (contact_name, contact_email) ON problem_reports TO catalog_worker;
     GRANT SELECT, INSERT, UPDATE ON usage_daily_totals TO catalog_worker;
     GRANT SELECT, UPDATE (checks_7d, failures_7d, median_ms_7d, flagged_at, flag_reason, updated_at) ON library_health TO catalog_worker;
+    -- Book alerts (migration 005): the weekly check reads them, mails a find,
+    -- moves the next check and deletes found, stopped-out and expired alerts.
+    GRANT SELECT, UPDATE (next_check_at), DELETE ON book_alerts TO catalog_worker;
+    -- Popular books pre-index (migration 006): bulk sync & policy purge worker.
+    IF to_regclass('public.popular_books') IS NOT NULL THEN
+      GRANT SELECT, INSERT, UPDATE, DELETE ON popular_books, preindex_libraries, popular_holdings TO catalog_worker;
+    END IF;
     REVOKE ALL ON catalog_schema_migrations FROM catalog_worker;
   END IF;
 

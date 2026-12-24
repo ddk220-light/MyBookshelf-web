@@ -196,13 +196,20 @@ export function createAuthActions({ auth, pool, config }) {
       try {
         const user = (
           await pool.query(
-            `SELECT u.id FROM "user" u LEFT JOIN app_users a ON a.auth_user_id=u.id
-            WHERE u.email=$1 AND u."emailVerified" AND coalesce(a.status,'active')='active'`,
+            `SELECT u.id, u."emailVerified", coalesce(a.status,'active') AS status
+            FROM "user" u LEFT JOIN app_users a ON a.auth_user_id=u.id
+            WHERE u.email=$1`,
             [email],
           )
         ).rows[0];
-        if (user)
-          await auth.api.signInMagicLink({ body: { email }, headers });
+        // Existing verified active accounts and brand-new email addresses get
+        // a sign-in link; unverified password signups and deleting accounts
+        // stay silent with the same response.
+        if (!user || (user.emailVerified && user.status === "active"))
+          await auth.api.signInMagicLink({
+            body: user ? { email } : { email, name: "Reader" },
+            headers,
+          });
       } catch {
         /* Existence-neutral response. */
       }
@@ -231,10 +238,10 @@ export function createAuthActions({ auth, pool, config }) {
       const user = (
         await pool.query('SELECT id,"emailVerified" FROM "user" WHERE email=$1', [email])
       ).rows[0];
-      if (!user?.emailVerified) throw linkExpired();
+      if (user && !user.emailVerified) throw linkExpired();
       let result;
       try {
-        result = await authTransaction(auth, pool, user.id, async (adapter, context) => {
+        result = await authTransaction(auth, pool, user?.id, async (adapter, context) => {
           const previous = await auth.api.getSession({
             headers,
             query: { disableRefresh: true },
@@ -250,10 +257,12 @@ export function createAuthActions({ auth, pool, config }) {
         });
       } catch (error) {
         // A used, expired or refused link (the library answers with a status,
-        // a deleted account with ACCOUNT_UNAVAILABLE). Anything else, such as
-        // a database failure, stays an error ("Couldn't connect").
+        // a deleted account with ACCOUNT_UNAVAILABLE, or a concurrent duplicate
+        // signup with Postgres 23505). Anything else, such as a database
+        // failure, stays an error ("Couldn't connect").
         if (
           (error instanceof AccountRequestError && error.code === "ACCOUNT_UNAVAILABLE") ||
+          error?.code === "23505" ||
           (!(error instanceof AccountRequestError) && typeof error?.statusCode === "number")
         )
           throw linkExpired();
@@ -304,11 +313,18 @@ export function createAuthActions({ auth, pool, config }) {
         } catch {
           /* Unreadable: expired below. */
         }
-        user =
-          stored && typeof email === "string" && new Date(stored.expiresAt) > new Date()
-            ? await active("u.email=$1", email)
-            : null;
-        if (user && !user.emailVerified) user = null;
+        if (stored && typeof email === "string" && new Date(stored.expiresAt) > new Date()) {
+          const existing = (
+            await pool.query(
+              `SELECT u.email,u."emailVerified",coalesce(a.status,'active') AS status
+              FROM "user" u LEFT JOIN app_users a ON a.auth_user_id=u.id
+              WHERE u.email=$1`,
+              [email],
+            )
+          ).rows[0];
+          if (!existing) user = { email, emailVerified: true };
+          else if (existing.emailVerified && existing.status === "active") user = existing;
+        }
       } else {
         const stored = await context.internalAdapter.findVerificationValue(
           "reset-password:" + token,

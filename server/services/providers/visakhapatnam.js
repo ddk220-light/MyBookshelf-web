@@ -1,4 +1,4 @@
-import { cachedTask, getText, withCatalogOperation, DEFAULT_TIMEOUT_MS } from './http.js';
+import { cachedTask, getText, operationDeadline, withCatalogOperation } from './http.js';
 import { cleanAuthor, cleanTitle } from './catalogText.js';
 import { attrs, contents, markupOnly, text } from './catalogHtml.js';
 import { createTitleAuthorId, parseTitleAuthorId } from '../titleAuthorIdentity.js';
@@ -27,7 +27,8 @@ function configure(library) {
 // User text can never supply an upstream URL, path or additional form fields.
 export function catalogPhrase(value) {
   if (typeof value !== 'string' || !value.trim() || value.length > 500) return null;
-  return value.normalize('NFC').split(/[^\p{L}\p{M}\p{N}\s]/u)
+  const apostropheSafe = value.normalize('NFC').replace(/['\u2018\u2019](?:s|t|d|m|ll|ve|re)\b/gi, '|');
+  return apostropheSafe.split(/[^\p{L}\p{M}\p{N}\s]/u)
     .map(canonical).filter(Boolean).sort((a, b) => b.length - a.length)[0]?.slice(0, 120).trim() || null;
 }
 
@@ -138,7 +139,7 @@ export async function searchPublicCatalog(library, query) {
   if (!phrase) throw failure('CATALOG_UNRECOGNIZED', 'Enter a title or author');
   if (!supportedPhrase(phrase)) throw unsupportedScript();
   return withCatalogOperation({}, async () => {
-    const deadlineAt = Date.now() + DEFAULT_TIMEOUT_MS;
+    const deadlineAt = operationDeadline();
     const titles = await read('title', phrase, deadlineAt);
     // The author search is a second, paced request. Run it only when the title
     // search found nothing, so a typical search stays one request.
@@ -155,7 +156,7 @@ export async function searchBookCandidates(library, { title } = {}) {
   const phrase = catalogPhrase(String(title || '').split(/\s+\/\s+|\s*:\s*/)[0]) || catalogPhrase(title);
   if (!phrase) throw failure('CATALOG_UNRECOGNIZED', 'Enter a title');
   return withCatalogOperation({}, async () => {
-    const page = await read('title', phrase, Date.now() + DEFAULT_TIMEOUT_MS);
+    const page = await read('title', phrase, operationDeadline());
     const ids = [...new Set(page.rows.map(row => row.recordId))];
     const records = ids.map(id => {
       const rows = page.rows.filter(row => row.recordId === id);
@@ -169,7 +170,7 @@ async function resolveRows(library, recordId) {
   configure(library);
   const identity = parseTitleAuthorId(recordId);
   if (!identity) throw failure('CATALOG_UNRECOGNIZED', 'Invalid title and author identity');
-  const deadlineAt = Date.now() + DEFAULT_TIMEOUT_MS;
+  const deadlineAt = operationDeadline();
   const titlePhrase = catalogPhrase(identity.title), authorPhrase = catalogPhrase(identity.author);
   if (!titlePhrase && !authorPhrase) throw failure('CATALOG_UNRECOGNIZED', 'This identity has no searchable title or author');
   let page = titlePhrase ? await read('title', titlePhrase, deadlineAt) : await read('author', authorPhrase, deadlineAt);

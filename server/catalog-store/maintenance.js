@@ -11,6 +11,8 @@ import { createPgHealthRecord } from './health.js';
 //      their last update
 //   5b. optional contact details (name, email) 90 days after they were left:
 //      cleared on problem reports, deleted for library requests
+//   5c. book alerts past expires_at: unconfirmed after 48 hours, confirmed
+//      after six months (alerts.js; a found alert is deleted when its email goes)
 //   6. usage events older than 12 months rolled into daily totals (counts,
 //      result sums, p50/p95 timings; no text, no book keys), one transaction
 //      per day, then deleted
@@ -88,6 +90,33 @@ export async function runCatalogMaintenance(db, { policy, now = () => Date.now()
   } catch {
     result.contacts = null;
     result.failed = ['contacts'];
+  }
+  // Its own step too: before migration 005 there is no table yet.
+  try {
+    result.alerts = (await db.query(`DELETE FROM book_alerts WHERE expires_at < now()`)).rowCount;
+  } catch {
+    result.alerts = null;
+    result.failed = [...(result.failed || []), 'alerts'];
+  }
+  // Phase 3 pre-indexed popular holdings (migration 006): purge any newly
+  // opted-out library/platform (cascades to popular_holdings) and expired rows.
+  try {
+    let purgedPreindex = 0;
+    if (optedOut.length) {
+      purgedPreindex += (await db.query(`DELETE FROM preindex_libraries WHERE library_id = ANY($1::text[])`, [optedOut], { timeoutMs: 30_000 })).rowCount;
+    }
+    if (platforms.length) {
+      purgedPreindex += (await db.query(`DELETE FROM preindex_libraries WHERE split_part(library_id, ':', 1) = ANY($1::text[])`, [platforms], { timeoutMs: 30_000 })).rowCount;
+    }
+    const expiredPreindex = await deleteInBatches(db, `DELETE FROM popular_holdings WHERE ctid IN (
+      SELECT ctid FROM popular_holdings WHERE expires_at < now() LIMIT ${BATCH})`);
+    result.preindex = { purgedLibraries: purgedPreindex, expiredHoldings: expiredPreindex };
+  } catch (err) {
+    // Before migration 006 (42P01 undefined_table), skip silently without marking maintenance failed.
+    if (err?.code !== '42P01') {
+      result.preindex = null;
+      result.failed = [...(result.failed || []), 'preindex'];
+    }
   }
   result.usage = await rollUpUsage(db);
   // 7-day failure counters. Only failures are events (successes update

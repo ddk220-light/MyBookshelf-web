@@ -70,7 +70,7 @@ test.describe('Desktop layout', () => {
     await expect(side.getByRole('group', { name: 'Reading light' })).toHaveCount(0);
     await expect(side.getByRole('heading', { name: 'Reading light' })).toHaveCount(0);
     await side.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByRole('dialog', { name: 'Settings' }).getByRole('group', { name: 'Reading light' }).getByRole('button')).toHaveCount(3);
+    await expect(page.getByRole('dialog', { name: 'Settings' }).getByRole('group', { name: 'Reading light' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(side.getByRole('button', { name: 'Settings' })).toBeFocused();
     for (const name of ['Report a problem', 'Privacy', 'Terms', 'About']) await expect(side.getByRole('link', { name })).toBeVisible();
@@ -445,7 +445,9 @@ test.describe('Desktop layout', () => {
       if (query === 'nothing at all') return route.fulfill({ json: { kind: 'candidates', candidates: [] } });
       return route.fulfill({ json: { kind: 'candidates', candidates: Array.from({ length: 8 }, (_, index) => ({ bookKey: 'v1:openlibrary:OL' + (90 + index) + 'W', title: 'Result ' + index, authors: ['Writer ' + index] })) } });
     });
-    await page.route('**/api/v2/holdings/search', route => route.fulfill({ json: { answers: { 'v1:openlibrary:OL90W': 'found' } } }));
+    // One book marked by the library's check (NDJSON, as the server streams it).
+    await page.route('**/api/v2/holdings/search', route => route.fulfill({ status: 200, headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' },
+      body: [{ type: 'mark', bookKey: 'v1:openlibrary:OL90W', answer: 'found' }, { type: 'done', unchecked: [], notFound: [], couldntCheck: [] }].map(line => JSON.stringify(line) + '\n').join('') }));
     await page.goto('/');
     const input = page.getByRole('searchbox', { name: 'Search for a book' });
     await input.fill('result');
@@ -566,7 +568,7 @@ test.describe('Desktop layout', () => {
       await page.goto('/');
       await expect(page.getByRole('heading', { level: 1, name: 'My reading shelf' })).toBeVisible();
       const rail = page.getByRole('complementary', { name: 'MyBookshelf' });
-      await expect(rail.getByRole('button')).toHaveCount(1);
+      await expect(rail.getByRole('button')).toHaveCount(3);
       await expect(column(page)).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Settings' })).toHaveCount(1);
       expect((await rail.boundingBox()).width).toBe(72);
@@ -601,8 +603,7 @@ test.describe('Desktop layout', () => {
       await expect(help).toBeHidden();
       await slot(page).getByRole('button', { name: 'Close' }).click();
       await expect(help).toBeVisible();
-      await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Lamplight' }).click();
-      await expect(page.locator('html')).toHaveAttribute('data-reading-light', 'lamplight');
+      await expect(page.getByRole('dialog', { name: 'Settings' }).getByRole('group', { name: 'Reading light' })).toHaveCount(0);
       await page.keyboard.press('Escape');
 
       await rail.getByRole('button', { name: 'Settings' }).click();

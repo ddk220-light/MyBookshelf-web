@@ -102,7 +102,7 @@ test('replay rejects an absent or changed record rather than resolving another t
 });
 test('record tokens are canonical, bounded and cannot supply an origin',async()=>{
  let called=false;global.fetch=async()=>{called=true;throw Error('unexpected');};
- for(const id of ['123','a1_!!!!','a1_'+Buffer.from(JSON.stringify(['https://evil.test',{}])).toString('base64url'),'a1_'+Buffer.from(JSON.stringify(['x'.repeat(81),'a'.repeat(20)])).toString('base64url')])await assert.rejects(resolveCatalogRecord(library('srms:1'),id));
+ for(const id of ['123','a1_!!!!','a1_'+Buffer.from(JSON.stringify(['https://evil.test',{}])).toString('base64url'),'a1_'+Buffer.from(JSON.stringify(['x'.repeat(241),'a'.repeat(20)])).toString('base64url')])await assert.rejects(resolveCatalogRecord(library('srms:1'),id));
  await assert.rejects(searchCatalog(library('__proto__'),'Book'),{code:'CATALOG_CONFIGURATION_REQUIRED'});assert.equal(academicCatalogConfigured(library('__proto__')),false);assert.equal(called,false);
 });
 test('fresh anonymous ASP.NET state and cookies are replayed, never fixture tokens',async()=>{

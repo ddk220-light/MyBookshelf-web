@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import { catalogError, text } from './catalogMarkup.js';
 
+const MAX_QUERY_BYTES = 240;
+const MAX_QUERY_CHARS = 160;
+const MAX_REPLAY_LENGTH = 180;
 export const normalized = value => text(value).normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export function boundedQuery(value) {
   const query = String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   let result = '';
   for (const ch of query) {
-    if (result.length >= 64 || Buffer.byteLength(result + ch) > 72) break;
+    if (result.length >= MAX_QUERY_CHARS || Buffer.byteLength(result + ch) > MAX_QUERY_BYTES) break;
     result += ch;
   }
   if (result.length < 2 || /[\x00-\x1f\x7f]/.test(result)) throw catalogError('A title is required', 'CATALOG_UNSUPPORTED');
@@ -14,9 +17,13 @@ export function boundedQuery(value) {
 }
 export function replayId(query, sourceId) {
   if (!/^[A-Za-z0-9_-]{1,32}$/.test(String(sourceId))) throw catalogError('Invalid source record');
-  const id = `r1_${Buffer.from(JSON.stringify([boundedQuery(query), String(sourceId)])).toString('base64url')}`;
-  if (id.length > 180) throw catalogError('Catalog record identifier too long');
-  return id;
+  let q = boundedQuery(query);
+  while (q) {
+    const id = `r1_${Buffer.from(JSON.stringify([q, String(sourceId)])).toString('base64url')}`;
+    if (id.length <= MAX_REPLAY_LENGTH) return id;
+    q = [...q].slice(0, -1).join('').trim();
+  }
+  throw catalogError('Catalog record identifier too long');
 }
 export function parseReplayId(id) {
   if (!/^r1_[A-Za-z0-9_-]{1,176}$/.test(id || '')) throw catalogError('Invalid catalog record identifier');
@@ -70,8 +77,8 @@ export function distinctRecords(records) {
       observation: aggregateObservations([previous.observation, record.observation]) } : record);
   }
   const values = [...distinct.values()];
-  // Rows beyond the first ten were not read: mark the search as having more.
-  return values.length > 10 ? markHasMore(values.slice(0, 10), true) : values;
+  // Rows beyond the first forty were not read: mark the search as having more.
+  return values.length > 40 ? markHasMore(values.slice(0, 40), true) : values;
 }
 
 // Internal parser evidence like `searchComplete`: the catalog had rows we did

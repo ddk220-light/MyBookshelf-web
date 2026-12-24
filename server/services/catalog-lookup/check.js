@@ -55,7 +55,8 @@ async function withBudget(budget, run, lookupKind) {
     const work = withCatalogOperation({ maxRequests: budget.maxRequests ?? Infinity, signal: controller.signal,
       robots: budget.robots || null, minIntervalMs: budget.minIntervalMs || 0, gate: budget.gate || null, noRetries: Boolean(budget.noRetries),
       ...(budget.requestTimeoutMs > 0 ? { requestTimeoutMs: budget.requestTimeoutMs } : {}),
-      ...(Number.isFinite(budget.deadlineAt) ? { deadlineAt: budget.deadlineAt } : {}) }, async operation => {
+      ...(Number.isFinite(budget.deadlineAt) ? { deadlineAt: budget.deadlineAt } : {}),
+      ...(budget.hostRequests > 0 ? { hostRequests: budget.hostRequests } : {}) }, async operation => {
       current = operation;
       const result = await run();
       return { ...result, requests: operation.requests };
@@ -103,7 +104,10 @@ async function checkBook({ entry, library, provider, book, bookKey, parsed, keye
       const observation = await searchLibraryBook(provider, book, {
         timeoutMs: budget ? Math.max(1, budget.deadlineAt - Date.now()) : MAX_CHECK_MS, readerIsbn, latestIsbn, rows });
       if (observation.outcome === 'unknown') {
-        return { error: coded('Catalog search incomplete', observation.errorCode), lookupKind: 'verified_work', ...(observation.notCatalogFailure ? { notCatalogFailure: true } : {}) };
+        // The adapter's own cause (a Polaris step, an HTTP status, a network
+        // code) goes on to the failure log (outcome.js errorCodeFor).
+        const error = Object.assign(coded('Catalog search incomplete', observation.errorCode), observation.errorCause ? { cause: { code: observation.errorCause } } : {});
+        return { error, lookupKind: 'verified_work', ...(observation.notCatalogFailure ? { notCatalogFailure: true } : {}) };
       }
       return { response: workResponse(observation, { library, entry, attemptedAt }) };
     }

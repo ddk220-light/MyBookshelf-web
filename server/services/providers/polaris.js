@@ -1,4 +1,4 @@
-import { cachedTask, catalogOperation, request, DEFAULT_TIMEOUT_MS } from './http.js';
+import { cachedTask, catalogOperation, networkCode, request, DEFAULT_TIMEOUT_MS } from './http.js';
 import { publicCatalogOrigin } from './publicCatalogOrigin.js';
 import { attrs, decode, markupOnly, text } from './catalogHtml.js';
 import { storesAvailability } from '../../catalog-store/policy.js';
@@ -63,6 +63,19 @@ const CTX = /^\d{1,6}\.\d{4}\.\d{1,3}\.\d{1,3}\.\d{1,4}$/;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const SESSION_COOKIE = 'ASP.NET_SessionId';
+// The steps after which the whole chain is tried once more in a new session.
+const RETRIED_STEPS = new Set(['POLARIS_SESSION_CHANGED', 'POLARIS_ROWS_EMPTY', 'POLARIS_ROWS_REDIRECT']);
+// The time a second chain needs before the check's deadline: four requests of
+// 0.2 to 1.7 s each (Denver and Fairfax, 24 November 2026).
+export const RETRY_ROOM_MS = 8_000;
+// The most requests a whole chain makes (four, and one more when the search
+// is redirected once on its way: MAX_REDIRECTS allows three in all), and the pause before the second chain (a
+// reader's own retry is never instant; tests set the pause to 0).
+const CHAIN_REQUESTS = 5;
+export const polarisRetry = { waitMs: 1_500 };
+// Ends of the second chain that are ours, not the catalog's answer: the
+// request cap, the host's queue, a stop, or the check's time running out.
+const OWN_LIMITS = new Set(['CATALOG_REQUEST_BUDGET', 'CATALOG_HOST_BUSY', 'CATALOG_ABORTED', 'CATALOG_TIMEOUT']);
 const CHALLENGE = /cf-chl-|\/cdn-cgi\/challenge-platform\/|window\._cf_chl_opt|<title>\s*(?:Just a moment|Attention Required|Making sure you)|within\.website\/x\/cmd\/anubis|anubis_version|id=["']anubis_|Making sure you(?:&#39;|')re not a bot|hashcash/i;
 // The results page with no hits: "No titles found (0 hits)" (Fairfax 8.1).
 const NO_HITS = /No titles found|\(0 hits\)/i;
@@ -79,10 +92,24 @@ function catalogError(code, message) {
   return Object.assign(new Error(message), { code });
 }
 
+// A page the app could not read, with the step of the chain that failed
+// (`cause.code`: POLARIS_NO_SESSION, POLARIS_SESSION_CHANGED,
+// POLARIS_REDIRECTS, POLARIS_RESULTS_SHAPE, POLARIS_ROWS_REDIRECT,
+// POLARIS_ROWS_EMPTY, POLARIS_COUNT_NO_ROWS). The step is for the failure log
+// only (catalog-lookup/outcome.js errorCodeFor writes
+// CATALOG_UNRECOGNIZED:<step>): the reader's answer and its words are the same
+// for every step.
+function unrecognized(step, message) {
+  return Object.assign(catalogError('CATALOG_UNRECOGNIZED', message), { cause: { code: step } });
+}
+
 function requestFailure(error) {
   if (/^CATALOG_/.test(error?.code || '')) return error;
   const code = error?.name === 'AbortError' || /timeout|deadline/i.test(error?.message || '') ? 'CATALOG_TIMEOUT' : 'CATALOG_UNAVAILABLE';
-  return Object.assign(catalogError(code, 'The Polaris catalog could not complete the search'), { cause: error });
+  // The network's own code (ECONNREFUSED, ENOTFOUND, UND_ERR_SOCKET...), from
+  // however deep fetch wrapped it, for the failure log.
+  const network = networkCode(error);
+  return Object.assign(catalogError(code, 'The Polaris catalog could not complete the search'), { cause: !network || network === error.code ? error : Object.assign(new Error(error.message, { cause: error }), { name: error.name, code: network }) });
 }
 
 /** The catalog origin, path and context of a directory entry; throws when the entry is not usable. */
@@ -114,7 +141,7 @@ export function searchUrl(site, term) {
 export function rowsUrl(resultsUrl) {
   const url = new URL(resultsUrl);
   const root = url.pathname.replace(/search\/searchresults\.aspx$/i, '');
-  if (root === url.pathname) throw catalogError('CATALOG_UNRECOGNIZED', 'The Polaris catalog did not answer with its results page');
+  if (root === url.pathname) throw unrecognized('POLARIS_RESULTS_SHAPE', 'The Polaris catalog did not answer with its results page');
   return new URL(`${root}search/components/ajaxResults.aspx?page=1&hpp=${HITS_PER_PAGE}`, url.origin).toString();
 }
 
@@ -236,7 +263,8 @@ export function parsePolarisResults(html, site) {
   });
   if (!rows.length) {
     const count = text(markup).match(RESULT_COUNT);
-    throw catalogError('CATALOG_UNRECOGNIZED', count ? 'The Polaris catalog counted titles but listed none' : 'The Polaris catalog did not answer with result rows');
+    throw count ? unrecognized('POLARIS_COUNT_NO_ROWS', 'The Polaris catalog counted titles but listed none')
+      : unrecognized('POLARIS_ROWS_EMPTY', 'The Polaris catalog did not answer with result rows');
   }
   return rows;
 }
@@ -252,7 +280,7 @@ export function readResultsPage(html) {
   // page): only a page that loads no rows says the search found nothing.
   if (LOADS_ROWS.test(String(html || '')) && POWERPAC.test(markup)) return 'rows';
   if (NO_HITS.test(text(markup))) return 'none';
-  throw catalogError('CATALOG_UNRECOGNIZED', 'The Polaris catalog did not answer with a results page');
+  throw unrecognized('POLARIS_RESULTS_SHAPE', 'The Polaris catalog did not answer with a results page');
 }
 
 async function read(url, jar, session, deadlineAt) {
@@ -264,27 +292,34 @@ async function read(url, jar, session, deadlineAt) {
   } catch (error) {
     throw requestFailure(error);
   }
-  if ([401, 403, 429].includes(response.status) || CHALLENGE.test(response.text || '')) {
+  // "Too many requests" is a busy catalog asking for a pause, not a refusal:
+  // it never counts toward switching a library's page off.
+  // (A wall's challenge page is a refusal whatever status carries it, 429 included.)
+  if ([401, 403].includes(response.status) || CHALLENGE.test(response.text || '')) {
     throw catalogError('CATALOG_PROVIDER_BLOCKED', 'The Polaris catalog refused this public search');
+  }
+  if (response.status === 429) {
+    coolOff(new URL(url).origin, response.headers?.get?.('retry-after'));
+    throw Object.assign(catalogError('CATALOG_UNAVAILABLE', 'The Polaris catalog is busy'), { cause: { code: 'HTTP_429' } });
   }
   const set = jar.take(response);
   // Another session mid-chain would answer "0 hits" for any search (see above).
   if (session && set.has(SESSION_COOKIE) && set.get(SESSION_COOKIE) !== session) {
-    throw catalogError('CATALOG_UNRECOGNIZED', 'The Polaris catalog did not keep the search session');
+    throw unrecognized('POLARIS_SESSION_CHANGED', 'The Polaris catalog did not keep the search session');
   }
   return response;
 }
 
-async function search(site, words, deadlineAt) {
+async function chain(site, words, deadlineAt) {
   const jar = createJar(site.origin);
   let url = searchUrl(site, words);
   let response = await read(url, jar, null, deadlineAt);
   const session = jar.get(SESSION_COOKIE);
-  if (!session) throw catalogError('CATALOG_UNRECOGNIZED', 'The Polaris catalog did not start a search session');
+  if (!session) throw unrecognized('POLARIS_NO_SESSION', 'The Polaris catalog did not start a search session');
   // The server's own redirects: process.search, then the results page.
   for (let hop = 0; response.status >= 300 && response.status < 400; hop += 1) {
     const location = response.headers?.get?.('location');
-    if (!location || hop >= MAX_REDIRECTS) throw catalogError('CATALOG_UNRECOGNIZED', 'The Polaris catalog did not lead to its results page');
+    if (!location || hop >= MAX_REDIRECTS) throw unrecognized('POLARIS_REDIRECTS', 'The Polaris catalog did not lead to its results page');
     const next = new URL(location, url);
     // A catalog that moved is never followed: the failure is logged with its
     // reason (unavailable), and the directory entry is reviewed.
@@ -301,9 +336,85 @@ async function search(site, words, deadlineAt) {
     return [];
   }
   const rows = await read(rowsUrl(url), jar, session, deadlineAt);
-  if (rows.status >= 300 && rows.status < 400) throw catalogError('CATALOG_UNRECOGNIZED', 'The Polaris catalog did not answer with result rows');
+  if (rows.status >= 300 && rows.status < 400) throw unrecognized('POLARIS_ROWS_REDIRECT', 'The Polaris catalog did not answer with result rows');
   if (!rows.ok) throw catalogError('CATALOG_UNAVAILABLE', `The Polaris catalog answered HTTP ${rows.status}`);
   return parsePolarisResults(rows.text, site);
+}
+
+// The one search: PowerPAC's chain, and once more from the start, in a new
+// session (a fresh cookie jar), when the first chain lost its session or its
+// rows: the catalog started another session mid-chain, or answered the rows
+// request with an empty shell or a redirect. Those are the failures a shared
+// catalog shows on and off (SHARE's, December 2026), and a second chain a
+// moment later is what a reader's own retry would be. Any other failure is
+// not retried: a page the app cannot read stays unreadable, and a wall, a
+// refusal or a move is never asked twice. The second chain's requests are
+// ordinary requests of the same check: each waits for the host's turn and is
+// read by the robots rules like the first chain's. It runs only where the
+// operation retries at all (never while a host's circuit is open:
+// `noRetries`), where every request budget of the operation still covers a
+// whole chain, and where the check's deadline leaves room for the pause and
+// a whole chain.
+function budgetCoversChain(operation) {
+  for (let scope = operation; scope; scope = scope.parent) {
+    if (Number.isFinite(scope.maxRequests) && scope.maxRequests - (scope.requests || 0) < CHAIN_REQUESTS) return false;
+  }
+  return true;
+}
+
+function pause(waitMs, signal) {
+  if (!(waitMs > 0)) return Promise.resolve();
+  return new Promise(resolve => {
+    const done = () => { clearTimeout(timer); signal?.removeEventListener?.('abort', done); resolve(); };
+    const timer = setTimeout(done, waitMs);
+    signal?.addEventListener?.('abort', done, { once: true });
+  });
+}
+
+// A host that answered "too many requests" is left alone for a while on this
+// instance: for the time its Retry-After names (seconds or a date; 30 s
+// without one, never more than 5 minutes), every search of it answers busy
+// without a request.
+export const POLARIS_COOL_OFF = Object.freeze({ defaultMs: 30_000, maxMs: 5 * 60_000 });
+const coolUntil = new Map();
+function coolOff(origin, retryAfter) {
+  const text = String(retryAfter ?? '').trim();
+  const waitMs = /^\d{1,9}$/.test(text) ? Number(text) * 1000 : (text && Number.isFinite(Date.parse(text)) ? Date.parse(text) - Date.now() : POLARIS_COOL_OFF.defaultMs);
+  coolUntil.delete(origin);
+  coolUntil.set(origin, Date.now() + Math.max(1_000, Math.min(POLARIS_COOL_OFF.maxMs, waitMs)));
+  if (coolUntil.size > 1_000) coolUntil.delete(coolUntil.keys().next().value);
+}
+function cooling(origin) {
+  const until = coolUntil.get(origin);
+  if (until === undefined) return false;
+  if (until > Date.now()) return true;
+  coolUntil.delete(origin);
+  return false;
+}
+/** For tests: forget every host's cool-off. */
+export function clearPolarisCoolOff() { coolUntil.clear(); }
+
+async function search(site, words, deadlineAt) {
+  if (cooling(site.origin)) throw Object.assign(catalogError('CATALOG_HOST_BUSY', 'The Polaris catalog asked for a pause'), { cause: { code: 'COOL_OFF' } });
+  try {
+    return await chain(site, words, deadlineAt);
+  } catch (error) {
+    if (error?.code !== 'CATALOG_UNRECOGNIZED' || !RETRIED_STEPS.has(error.cause?.code)) throw error;
+    const operation = catalogOperation();
+    const waitMs = Math.max(0, Number(polarisRetry.waitMs) || 0);
+    if (operation?.noRetries || !budgetCoversChain(operation) || deadlineAt - Date.now() < RETRY_ROOM_MS + waitMs) throw error;
+    await pause(waitMs, operation?.signal);
+    if (operation?.signal?.aborted) throw error;
+    try {
+      return await chain(site, words, deadlineAt);
+    } catch (again) {
+      // Our own limits stopped the second chain (the request cap of a marking
+      // run, the host's queue, the check's time): the first chain's failure
+      // is the catalog's answer.
+      if (OWN_LIMITS.has(again?.code)) throw error;
+      throw again;
+    }
+  }
 }
 
 /**

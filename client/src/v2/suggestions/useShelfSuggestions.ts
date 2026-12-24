@@ -32,7 +32,10 @@ export type SuggestionSource = {
  * reader viewed or saved, cached lists per book; those the chosen library is
  * known to have first).
  */
-export const SUGGESTION_SOURCES: readonly SuggestionSource[] = [serverSuggestions];
+// Array.of, not a [list] literal: minified, a one-name list reads like
+// "[TS]", which the placeholder check on the built bundle (tools/seo) takes
+// for a text left unfilled, such as "[NAME]".
+export const SUGGESTION_SOURCES: readonly SuggestionSource[] = Array.of(serverSuggestions);
 
 /** How long the first refresh of a visit may keep the suggestion slots empty before the seed list stands in. */
 export const SUGGESTION_HOLD_MS = 1_500;

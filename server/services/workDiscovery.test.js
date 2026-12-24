@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createWorkDiscovery as factory } from './workDiscovery.js';
 import { createPublicBookService } from '../public-v2/metadata.js';
 
-const createWorkDiscovery = options => factory({ fallbackText: async () => [], ...options });
+const createWorkDiscovery = options => factory({ fallbackText: async () => [], localSearch: () => [], localFallback: () => [], minResults: 0, ...options });
 
 const work = { key: '/works/OL1037811W', title: 'Wings of Fire', author_name: ['A. P. J. Abdul Kalam'], edition_count: 9, language: ['eng', 'hin'] };
 const edition = { title: 'Wings of Fire', isbn_10: ['8173711461'], works: [{ key: work.key }], languages: [{ key: '/languages/eng' }] };
@@ -332,8 +332,9 @@ test('strict matches found only through another edition title also get the spell
   const first = await createWorkDiscovery({ read, fallbackText: async () => [] }).searchPage({ title: 'harry poter' });
   assert.equal(paths.filter(spelling).length, 1);
   assert.deepEqual(first.books.map(item => item.workId).sort(), ['OL82560W', 'OL82563W']);
+  assert.equal(first.books[0].workId, 'OL82563W');
   assert.equal(first.books.find(item => item.workId === 'OL82563W').searchMatch, 'spelling');
-  assert.equal(first.books.find(item => item.workId === 'OL82560W').searchMatch, undefined);
+  assert.equal(first.books.find(item => item.workId === 'OL82560W').searchMatch, 'spelling');
 
   // A later page continues the original words, and a failed optional
   // spelling request keeps the strict matches.
@@ -384,4 +385,55 @@ test('edition profiles read up to three pages of a widely published work, and st
   assert.equal(failing.isbns.length, 100);
   assert.equal(failing.expansionFailed, false);
   assert.equal(failing.complete, false);
+});
+
+test('focused fallback recovers fused-initial author queries when broad passes return nothing', async () => {
+  const verma = { key: '/works/OL99999W', title: 'Concepts of Physics', author_name: ['H. C. Verma'], edition_count: 12 };
+  const queries = [];
+  const discovery = createWorkDiscovery({
+    read: async path => {
+      const q = new URL(path, 'https://openlibrary.org').searchParams.get('q') || '';
+      queries.push(q);
+      // Only the focused fallback asks for spaced initials `author:"h c"` AND `verma`.
+      return { docs: q.includes('author:"h c"') ? [verma] : [], numFound: q.includes('author:"h c"') ? 1 : 0 };
+    },
+  });
+  const books = await discovery.search({ title: 'Hc verma' });
+  assert.equal(books.length, 1);
+  assert.equal(books[0].title, 'Concepts of Physics');
+  assert.ok(queries.some(q => q.includes('author:"h c"') && q.includes('AND')));
+});
+
+test('default discovery fills empty 200-OK searches to >= 12 distinct books with closestOnly: true', async () => {
+  const discovery = factory({
+    read: async () => ({ docs: [], numFound: 0 }),
+    fallbackText: async () => [],
+  });
+  const result = await discovery.searchPage({ title: 'qzxvkjqwpl' });
+  assert.ok(result.books.length >= 12);
+  assert.equal(result.closestOnly, true);
+  assert.ok(result.books.every(book => book.searchMatch === 'related'));
+});
+
+test('structured Advanced Search handles author + subject + language filters end-to-end', async () => {
+  const phy = { key: '/works/OL1W', title: 'Concepts of Physics', author_name: ['H. C. Verma'], language: ['eng'], edition_count: 10 };
+  const bio = { key: '/works/OL2W', title: 'Botany Basics', author_name: ['Someone Else'], language: ['eng'], edition_count: 5 };
+  const discovery = createWorkDiscovery({
+    read: async path => {
+      const params = new URL(path, 'https://openlibrary.org').searchParams;
+      if (params.get('subject') === 'Physics') return { docs: [phy], numFound: 1 };
+      return { docs: [phy, bio], numFound: 2 };
+    },
+  });
+  const result = await discovery.searchPage({ author: 'Verma', subject: 'Physics', language: 'eng' });
+  assert.equal(result.books[0].workId, 'OL1W');
+  assert.equal(result.closestOnly, undefined);
+});
+
+test('total upstream outage across all Wave-1 modes with no fallback still throws BOOK_METADATA_UNAVAILABLE', async () => {
+  const discovery = factory({
+    read: async () => { throw new Error('network down'); },
+    fallbackText: async () => [],
+  });
+  await assert.rejects(() => discovery.searchPage({ title: 'Wings of Fire' }), error => error.code === 'BOOK_METADATA_UNAVAILABLE');
 });

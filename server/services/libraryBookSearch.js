@@ -1,4 +1,5 @@
 import { validateAndNormalize } from './isbn.js';
+import { indicPhoneticKey } from './bookQuery.js';
 import { withCatalogSuboperation } from './providers/http.js';
 import { LAST_TIER, formatTier } from './rowFormats.js';
 import { MAX_CHECK_MS } from './catalog-lookup/platforms.js';
@@ -32,8 +33,10 @@ export const MAX_MATCHES = 10;
 // scripts stay (राम and रोम are different titles).
 const normalize = value => String(value || '').normalize('NFKD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC')
   .replace(/[‌‍]/g, '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+const foldApostrophes = value => normalize(String(value || '').replace(/(?<=[\p{L}\p{M}])['\u2018\u2019\u02bc](?=[\p{L}\p{M}])/gu, ''));
 const titleKey = value => normalize(value).replace(/^(?:the|an?) (?=\S)/, '');
 const words = value => titleKey(value).split(' ').filter(Boolean);
+const foldedWords = value => foldApostrophes(value).replace(/^(?:the|an?) (?=\S)/, '').split(' ').filter(Boolean);
 
 // The shared rows cache key part for a term (catalog-lookup/index.js).
 export const termKey = value => normalize(value);
@@ -48,36 +51,68 @@ export function mainTitle(title) {
 // title, normalised as above, without a leading the/a/an) appear among the
 // row title's words, in any order. Nothing else: no author, ISBN, language or
 // edition or format rule. "Wing Of Fire" is not "Wings of Fire" (2 of 3
-// words).
+// words). Also tolerates catalogs that omit intra-word apostrophes
+// ("Philosophers Stone" for "Philosopher's Stone", "Cant Hurt Me" for "Can't Hurt Me").
+const APOS_RE = /(?<=[\p{L}\p{M}])['\u2018\u2019\u02bc](?=[\p{L}\p{M}])/u;
 export function titleMatches(rowTitle, title) {
-  const want = words(mainTitle(title));
+  const main = mainTitle(title);
+  const want = words(main);
   const have = new Set(words(rowTitle));
   if (!want.length || !have.size) return false;
-  return want.filter(word => have.has(word)).length >= 0.8 * want.length;
+  if (want.filter(word => have.has(word)).length >= 0.8 * want.length) return true;
+  if (!APOS_RE.test(main) && !APOS_RE.test(String(rowTitle || ''))) return false;
+  const fWant = foldedWords(main);
+  const fHave = new Set(foldedWords(rowTitle));
+  return fWant.length > 0 && fHave.size > 0 && fWant.filter(word => fHave.has(word)).length >= 0.8 * fWant.length;
 }
 
 const isbnsOf = row => [...new Set([row?.isbn, row?.isbn13, ...(row?.isbns || [])].map(value => validateAndNormalize(value || '')).filter(Boolean))];
 
-// The family names of a book's authors ("Harper Lee", "Lee, Harper" and
-// "Lee, Harper, 1926-2016" all give "lee"), for the card's order only: an
-// author never decides whether a row is a find.
-const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'phd', 'md', 'dr']);
-function familyName(name) {
-  const text = String(name || '');
-  // "Family, Given": the part before the first comma.
-  const part = text.includes(',') ? text.split(',')[0] : text;
-  const list = normalize(part).split(' ').filter(word => word && !SUFFIXES.has(word) && !/^\d+$/.test(word));
-  return list.length ? list[list.length - 1] : null;
+// The family names of a book's authors ("Harper Lee", "Lee, Harper",
+// "Lee, Harper, 1926-2016", "Abdul Kalam (APJ)", "Narayan R. K.", and
+// "M.K. Gandhi ; translated by Mahadev Desai" give "lee", "kalam", "narayan",
+// "gandhi"), for the card's order only: an author never decides whether a row
+// is a find.
+const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'phd', 'md', 'dr', 'prof', 'shri', 'sri', 'smt']);
+const SECONDARY_CREDIT = /\s*(?:;|\b(?:translated|edited|compiled|adapted|illustrated|foreword|introduction|preface|afterword)\b).*$/i;
+function familyNames(name) {
+  const cleaned = String(name || '')
+    .replace(SECONDARY_CREDIT, '')
+    .replace(/\([^)]*\)/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  // Split co-authors joined by "with" / "and" / "&" when not in "Family, Given" form.
+  const segments = cleaned.includes(',')
+    ? [cleaned.split(',')[0]]
+    : cleaned.split(/\s+(?:with|and|&)\s+/i);
+  const out = [];
+  for (const seg of segments) {
+    const list = foldApostrophes(seg).split(' ').filter(word => word && !SUFFIXES.has(word) && !/^\d+$/.test(word));
+    if (!list.length) continue;
+    // Skip trailing 1-letter initials in un-comma-ed Indian catalog entries ("Narayan R. K.", "Kalam A. P. J.").
+    let chosen = list[list.length - 1];
+    if (chosen.length === 1) {
+      const nonInitial = [...list].reverse().find(word => word.length >= 2);
+      if (nonInitial) chosen = nonInitial;
+    }
+    if (chosen && chosen.length >= 2) out.push(chosen);
+  }
+  return out;
 }
 const authorList = value => (Array.isArray(value) ? value : [value]).filter(item => typeof item === 'string' && item.trim());
 const rowAuthors = row => authorList(Array.isArray(row?.authors) ? row.authors : row?.author);
 
-/** Whether a row names one of the book's authors (by family name). */
+/** Whether a row names one of the book's authors (by family name, tolerating Indian Romanization variants). */
 export function carriesAuthor(row, authors = []) {
-  const wanted = new Set(authorList(authors).map(familyName).filter(name => name && name.length >= 2));
+  const wanted = new Set(authorList(authors).flatMap(familyNames));
   if (!wanted.size) return false;
-  const have = new Set(rowAuthors(row).flatMap(name => normalize(name).split(' ')));
-  return [...wanted].some(name => have.has(name));
+  const haveTokens = rowAuthors(row).flatMap(name => foldApostrophes(name).split(' ').filter(Boolean));
+  const have = new Set(haveTokens);
+  if ([...wanted].some(name => have.has(name))) return true;
+  // Tolerate South-Asian transliteration differences on longer surnames ("laxmikanth" == "laxmikant", "aggarwal" == "agarwal").
+  const wantedPhonetic = new Set([...wanted].filter(w => w.length >= 5 && /^[a-z]+$/.test(w)).map(indicPhoneticKey));
+  if (!wantedPhonetic.size) return false;
+  return haveTokens.some(w => w.length >= 5 && /^[a-z]+$/.test(w) && wantedPhonetic.has(indicPhoneticKey(w)));
 }
 
 // Matching rows ranked, best match first (owner decisions, 23 November 2026:
@@ -157,6 +192,15 @@ export function matchEntries(rows, fallbackTitle) {
 const coded = (message, code) => Object.assign(new Error(message), { code });
 const failureCode = error => (/^CATALOG_[A-Z_]+$/.test(error?.code || '') ? error.code
   : error?.name === 'AbortError' || /deadline|timeout/i.test(error?.message || '') ? 'CATALOG_TIMEOUT' : 'CATALOG_UNAVAILABLE');
+// What made a search fail, for the failure log only (catalog-lookup/outcome.js
+// errorCodeFor: the adapter's step or the network's code, CODE:CAUSE).
+// Not enumerable: it is never part of an answer, a stored row or a response.
+const failed = error => {
+  const observation = { outcome: 'unknown', errorCode: failureCode(error) };
+  const code = /^CATALOG_[A-Z_]+$/.test(error?.code || '') ? error?.cause?.code : error?.code;
+  if (typeof code === 'string' && /^[A-Za-z0-9_.-]{1,40}$/.test(code) && code !== observation.errorCode) Object.defineProperty(observation, 'errorCause', { value: code, enumerable: false });
+  return observation;
+};
 const HOLDING = new Set(['available', 'none_available', 'in_catalog']);
 
 // `book` is { title, isbn13? }. `readerIsbn` is set for a book reached by ISBN.
@@ -165,7 +209,7 @@ const HOLDING = new Set(['available', 'none_available', 'in_catalog']);
 // the shared rows cache); by default `provider.search(term)`.
 // Returns a found observation (with `matches`), `{ outcome: 'no_match' }` when
 // the search was answered and no row matched, or `{ outcome: 'unknown',
-// errorCode }`.
+// errorCode }` (with `errorCause`, the adapter's own cause code, when it gave one).
 export async function searchLibraryBook(provider, book, { timeoutMs = MAX_CHECK_MS, readerIsbn = null, latestIsbn = null, rows = null } = {}) {
   const stop = new AbortController();
   try {
@@ -209,7 +253,7 @@ async function check(provider, book, { deadline, readerIsbn, latestIsbn, rows })
       const list = Array.isArray(value) ? value : value?.records;
       if (!Array.isArray(list)) throw coded('Unrecognized catalog search', 'CATALOG_UNRECOGNIZED');
       found = matchingRows(list, { title, authors: book?.authors || [] }, { isbn: validateAndNormalize(book?.isbn13 || '') || isbn || null, matches });
-    } catch (error) { return { outcome: 'unknown', errorCode: failureCode(error) }; }
+    } catch (error) { return failed(error); }
     if (!found.length) return { outcome: 'no_match' };
 
     const first = found[0];

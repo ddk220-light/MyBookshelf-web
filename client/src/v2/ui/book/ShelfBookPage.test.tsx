@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url":"https://mybookshelf.cloud/"}
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
@@ -5,6 +6,7 @@ import { AnonymousWebApp } from '../../App';
 import { ANONYMOUS_WEB_STORAGE_KEY, SAVED_BOOKS_CAP } from '../../localState';
 import { firstPublishedYear, openLibraryUrl, publishedLine } from './ShelfBookPage';
 import { CHECK_TIMEOUT_MS } from './useLibraryAnswer';
+import { invalidateBookReviewSummary, setCachedReviewSummary } from '../../reviews/reviewApi';
 
 const LIBRARY = { id: 'koha:anna', name: 'Anna Centenary Library', city: 'Chennai', region: 'Tamil Nadu', country: 'IN', health: 'operational', catalogUrl: 'https://catalog.example.test/',
   capabilities: { catalogLookup: true, publicAvailability: true, copyCounts: true, locationAvailability: true, callNumber: true, catalogLink: true } };
@@ -53,6 +55,12 @@ describe('one-shelf book page', () => {
     expect(screen.getByRole('heading', { name: 'Is it in your library?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Find my library' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'About this book' })).toBeInTheDocument();
+    // Reader ratings & reviews appear after the library availability block and before About this book.
+    const libraryAsk = document.querySelector('.library-ask')!;
+    const reviewsSection = document.getElementById('reader-reviews')!;
+    const aboutHeading = screen.getByRole('heading', { name: 'About this book' });
+    expect(Boolean(libraryAsk.compareDocumentPosition(reviewsSection) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(reviewsSection.compareDocumentPosition(aboutHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(screen.getByRole('link', { name: /Reviews on Goodreads/ })).toHaveAttribute('href', 'https://www.goodreads.com/search?q=9788173711466');
     expect(screen.getByRole('link', { name: /All editions on Open Library/ })).toHaveAttribute('href', 'https://openlibrary.org/works/OL1037811W');
     // No share, edition settings, details table or bookmark icon; no catalog request without a library.
@@ -60,6 +68,31 @@ describe('one-shelf book page', () => {
     expect(screen.queryByText(/Edition settings/)).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Details' })).not.toBeInTheDocument();
     expect(calls.some(call => call.path.endsWith('/holdings/check') || call.path.endsWith('/availability'))).toBe(false);
+  });
+
+  it('shows the rating overlay on the cover and RatingHistogram before the prompt box when rated', async () => {
+    setCachedReviewSummary(BOOK.bookKey, {
+      count: 4,
+      writtenCount: 2,
+      ratingAvg: 4.5,
+      histogram: { 5: 2, 4: 2, 3: 0, 2: 0, 1: 0 },
+      topTags: [],
+    }, BOOK.workId);
+    try {
+      stubApi();
+      renderBook();
+      await screen.findByRole('heading', { level: 1, name: 'Wings of Fire' });
+      const coverOverlay = document.querySelector('.book-stand .cover-rating-overlay');
+      expect(coverOverlay).not.toBeNull();
+      expect(coverOverlay?.textContent).toBe('4.5');
+      const hist = document.querySelector('.review-summary-grid')!;
+      const prompt = document.querySelector('.review-prompt-box')!;
+      expect(hist).not.toBeNull();
+      expect(prompt).not.toBeNull();
+      expect(Boolean(hist.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    } finally {
+      invalidateBookReviewSummary(BOOK.bookKey, BOOK.workId);
+    }
   });
 
   for (const [answer, label, tone] of [
@@ -94,6 +127,26 @@ describe('one-shelf book page', () => {
     const list = await within(group).findByRole('list');
     expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual([
       'Wings of fire : an autobiography, opens in a new tabKalam, A. P. J. Abdul', 'Wings of Fire #07, opens in a new tab']);
+  });
+
+  it('collapses different-author title collisions into a disclosure when author-matching rows exist', async () => {
+    stubApi({ check: () => Promise.resolve(json({ answer: 'found', catalogUrl: 'https://catalog.example.test/record/1', catalogLinkKind: 'record',
+      matches: [
+        { title: 'Wings of fire : an autobiography', author: 'Kalam, A. P. J. Abdul', url: 'https://catalog.example.test/record/1' },
+        { title: 'The dark secret : Wings of fire', author: 'Sutherland, Tui', url: 'https://catalog.example.test/record/2' },
+        { title: 'Moon rising : Wings of fire', author: 'Sutherland, Tui', url: 'https://catalog.example.test/record/3' },
+      ] })) });
+    seed({ libraryId: LIBRARY.id });
+    renderBook();
+    const group = await screen.findByRole('group', { name: 'In your library' });
+    const primaryList = await within(group).findByRole('list', { name: 'In the library’s catalog:' });
+    expect(within(primaryList).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Wings of fire : an autobiography, opens in a new tabKalam, A. P. J. Abdul']);
+    const details = group.querySelector('details.library-answer-other');
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute('open');
+    expect(details?.querySelector('summary')?.textContent).toBe('2 other catalog entries with this title');
+    expect(within(details as HTMLElement).getAllByRole('listitem')).toHaveLength(2);
   });
 
   it('says why a check could not answer, and offers Try again only when it could help', async () => {
@@ -371,5 +424,61 @@ describe('book page helpers', () => {
     expect(openLibraryUrl({ bookKey: 'v1:openlibrary:OL29062473W' })).toBe('https://openlibrary.org/works/OL29062473W');
     expect(openLibraryUrl({ bookKey: 'v1:isbn:9788173711466', isbn13: '9788173711466' })).toBe('https://openlibrary.org/isbn/9788173711466');
     expect(openLibraryUrl({ bookKey: 'v1:googlebooks:abc' })).toBeNull();
+  });
+
+  it('shares a found answer: the book at this library, counted with the method and answer, never the book, the library or a search', async () => {
+    const linked = { ...LIBRARY, selectionPath: '/select/anna-centenary-library' };
+    stubApi({ libraries: [linked, OTHER] });
+    seed({ libraryId: LIBRARY.id });
+    const events: unknown[][] = [];
+    window.gtag = (...command) => { events.push(command); };
+    const opened: string[] = [];
+    vi.stubGlobal('open', (url: string) => { opened.push(url); return null; });
+    try {
+      renderBook();
+      const group = await screen.findByRole('group', { name: 'In your library' });
+      const row = within(group).getByRole('group', { name: 'Share this answer' });
+      expect(row.querySelector('a')).toBeNull();
+      fireEvent.click(within(row).getByRole('button', { name: 'Share on WhatsApp' }));
+      expect(opened).toHaveLength(1);
+      const text = decodeURIComponent(opened[0].slice('https://wa.me/?text='.length));
+      const link = 'https://mybookshelf.cloud/select/anna-centenary-library?book=' + encodeURIComponent(BOOK.bookKey) + '&utm_source=whatsapp&utm_medium=share&utm_campaign=answer_share&utm_content=found';
+      expect(text).toBe('📚 “Wings of Fire” is in the Anna Centenary Library catalogue. Anyone want to read it too? Check it here: ' + link);
+      const sent = events.filter(([, name]) => name === 'share');
+      expect(sent).toEqual([['event', 'share', { method: 'whatsapp', outcome: 'found', event_source: 'book_page', library_country: 'IN', ui_language: 'en' }]]);
+      expect(JSON.stringify(sent)).not.toMatch(/Wings|Anna|koha|9788173711466/);
+    } finally { delete window.gtag; }
+  });
+
+  it('shares a not-found answer with the book alone, even for a library without its own link', async () => {
+    stubApi({ check: () => Promise.resolve(json({ answer: 'not_found' })) });
+    seed({ libraryId: LIBRARY.id });
+    const events: unknown[][] = [];
+    window.gtag = (...command) => { events.push(command); };
+    const opened: string[] = [];
+    vi.stubGlobal('open', (url: string) => { opened.push(url); return null; });
+    try {
+      renderBook();
+      const group = await screen.findByRole('group', { name: 'Not in your library' });
+      fireEvent.click(within(group).getByRole('button', { name: 'Share on WhatsApp' }));
+      expect(decodeURIComponent(opened[0].slice('https://wa.me/?text='.length))).toBe('📚 “Wings of Fire” wasn’t found in the Anna Centenary Library catalogue. Does your library have it? Check here: https://mybookshelf.cloud/app/books/'
+        + encodeURIComponent(BOOK.bookKey) + '?utm_source=whatsapp&utm_medium=share&utm_campaign=answer_share&utm_content=not_found');
+      expect(events.filter(([, name]) => name === 'share')).toEqual([['event', 'share', { method: 'whatsapp', outcome: 'not_found', event_source: 'book_page', library_country: 'IN', ui_language: 'en' }]]);
+    } finally { delete window.gtag; }
+  });
+
+  it('offers no share for a found answer without the library’s own link, or for “couldn’t check”', async () => {
+    stubApi();
+    seed({ libraryId: LIBRARY.id });
+    renderBook();
+    await screen.findByRole('group', { name: 'In your library' });
+    expect(screen.queryByRole('group', { name: 'Share this answer' })).not.toBeInTheDocument();
+    cleanup(); vi.unstubAllGlobals(); localStorage.clear();
+    const linked = { ...LIBRARY, selectionPath: '/select/anna-centenary-library' };
+    stubApi({ check: () => Promise.resolve(json({ answer: 'unknown', reason: 'timeout' })), libraries: [linked, OTHER] });
+    seed({ libraryId: LIBRARY.id });
+    renderBook();
+    await screen.findByRole('group', { name: 'Couldn’t check right now' });
+    expect(screen.queryByRole('group', { name: 'Share this answer' })).not.toBeInTheDocument();
   });
 });

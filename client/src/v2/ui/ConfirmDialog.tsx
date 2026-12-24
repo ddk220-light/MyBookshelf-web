@@ -59,6 +59,13 @@ export function ConfirmDialog({
       className="cream-dialog"
       aria-labelledby={titleId}
       aria-busy={busy}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!busy) onCancel();
+        }
+      }}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) onCancel();

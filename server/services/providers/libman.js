@@ -1,4 +1,4 @@
-import { cachedTask, getJson } from './http.js';
+import { cachedTask, getJson, operationDeadline } from './http.js';
 import { catalogError, decode, firstIsbn, text } from './catalogMarkup.js';
 import { validateAndNormalize } from '../isbn.js';
 import { hyphenatedIsbn } from './egranthalaya.js';
@@ -62,8 +62,14 @@ function publicUrl(library) {
 
 async function readJson(url, deadlineAt) {
   const response = await getJson(url, { deadlineAt, redirect: 'manual', maxResponseBytes: 3_000_000 });
-  if (!response.ok || response.unreadable) {
-    throw catalogError(`LIBMAN catalog response ${response.status}`, [401, 403, 429].includes(response.status) ? 'CATALOG_PROVIDER_BLOCKED' : 'CATALOG_UNRECOGNIZED');
+  if ([401, 403, 429].includes(response.status)) {
+    throw Object.assign(catalogError(`LIBMAN catalog response ${response.status}`, 'CATALOG_PROVIDER_BLOCKED'), { cause: { code: `HTTP_${response.status}` } });
+  }
+  if (!response.ok) {
+    throw Object.assign(catalogError(`LIBMAN catalog response ${response.status}`, 'CATALOG_UNAVAILABLE'), { cause: { code: `HTTP_${response.status}` } });
+  }
+  if (response.unreadable) {
+    throw catalogError(`LIBMAN catalog response ${response.status}`, 'CATALOG_UNRECOGNIZED');
   }
   return response.json;
 }
@@ -93,7 +99,10 @@ async function search(library, query, type, deadlineAt, retryWord = true) {
   // "The" in "(The) ...", which buries the desired book in unrelated matches.
   const original = clean(query);
   const hasCombiningMarks = /\p{M}/u.test(original);
-  const segments = original.replace(/^[^\p{L}\p{N}]+/u, '').split(/[^\p{L}\p{N}\s,]/u).map(part => part.trim());
+  // Strip possessive/contraction suffixes attached to an apostrophe before
+  // splitting on punctuation, so "Midnight's Children" does not search "s Children".
+  const apostropheSafe = original.replace(/['\u2018\u2019](?:s|t|d|m|ll|ve|re)\b/gi, '|');
+  const segments = apostropheSafe.replace(/^[^\p{L}\p{N}]+/u, '').split(/[^\p{L}\p{N}\s,]/u).map(part => part.trim()).filter(Boolean);
   // The API's handling of combining-mark scripts has not been verified. Keep
   // their existing first-segment behavior and never invent a syllable retry.
   const q = (type === 'TITLE' ? (hasCombiningMarks ? segments[0] : segments.sort((a, b) => b.length - a.length)[0]) : original).slice(0, 200);
@@ -185,7 +194,7 @@ const outOfBudget = error => ['CATALOG_REQUEST_BUDGET', 'CATALOG_ABORTED'].inclu
 // reads): the rows are returned with what was read. Rows left out are flagged
 // (`hasMore`), so a shortened list never stands for the whole search.
 export async function searchCatalog(library, query) {
-  const deadlineAt = Date.now() + DEADLINE_MS;
+  const deadlineAt = operationDeadline(DEADLINE_MS);
   const result = await search(library, query, 'TITLE', deadlineAt);
   const rows = result.records.slice(0, MAX_BOOKS).map(book => ({ ...book, observation: {
     outcome: 'in_catalog', matchKind: 'verified_work', recognizedExact: true, catalogUrl: publicUrl(library), catalogLinkKind: 'search',
@@ -212,12 +221,12 @@ export async function searchCatalog(library, query) {
 // (providers/index.js marks it title-only).
 const SEARCH_CRITERIA = 'TITLE';
 export async function librarySearch(library, term) {
-  const { records } = await search(library, term, SEARCH_CRITERIA, Date.now() + DEADLINE_MS, false);
+  const { records } = await search(library, term, SEARCH_CRITERIA, operationDeadline(DEADLINE_MS), false);
   return records.map(row => ({ ...row, observation: { outcome: 'in_catalog', matchKind: 'verified_work', recognizedExact: true, catalogUrl: publicUrl(library), catalogLinkKind: 'search' } }));
 }
 
 export async function resolveCatalogRecord(library, recordId) {
-  const deadlineAt = Date.now() + DEADLINE_MS;
+  const deadlineAt = operationDeadline(DEADLINE_MS);
   const value = await detail(library, String(recordId), deadlineAt);
   // The tenant query is re-run after cache expiry; a guessed global TitleNo is not ownership proof.
   let confirmed = false;
@@ -254,7 +263,7 @@ function aggregate(books, incomplete) {
 // found"; hits that do not show it, or that could not be read, are not.
 export async function checkAvailability(library, isbn, title, author) {
   settings(library);
-  const deadlineAt = Date.now() + DEADLINE_MS;
+  const deadlineAt = operationDeadline(DEADLINE_MS);
   const normalized = validateAndNormalize(isbn);
   let exactSearchComplete = Boolean(normalized);
   let sawExactHits = false;

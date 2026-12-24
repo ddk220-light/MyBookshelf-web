@@ -24,10 +24,10 @@ export class SubmissionError extends Error {
 }
 
 export const SCREENS = Object.freeze(['shelf', 'search', 'book', 'library', 'panel', 'account', 'scan', 'other']);
-const LIBRARY_ID = /^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9_-]{1,120}$/;
+export const LIBRARY_ID = /^[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9_-]{1,120}$/;
 const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 // One address: no spaces, commas, semicolons or angle brackets (no lists).
-const ONE_EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+export const ONE_EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const URLISH = /(?:https?:\/\/|www\.)|\b[\p{L}\p{N}-]+\.(?:com|org|net|in|io|co|gov|edu|info|me|app|dev|uk|us|jp)\b/iu;
 const HOUR_S = 60 * 60;
 const DAY_S = 24 * HOUR_S;
@@ -42,7 +42,7 @@ const collapse = value => value.normalize('NFKC').replace(/\s+/g, ' ').trim();
 // be accepted and then silently lost) and bidirectional overrides (which can
 // disguise text in the admin view) are refused. Zero-width joiners used by
 // Indian scripts are kept.
-const CONTROL = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u;
+export const CONTROL = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u;
 const REPORT_CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/u;
 
 // The optional name and email: absent, or an empty string, means none.

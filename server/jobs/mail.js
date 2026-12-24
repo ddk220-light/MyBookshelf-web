@@ -266,18 +266,18 @@ export function renderAccountMail(payload) {
 export async function runMailBatch(
   pool,
   config,
-  { transport, limit = 10, jobId = null, cleanup = true } = {},
+  { transport, limit = 10, jobId = null, cleanup = true, ignoreAvailableAt = false } = {},
 ) {
   const worker = randomUUID();
   // Lease rather than hold a DB transaction while talking to the provider.
   const { rows } = await pool.query(
     `WITH ready AS (
-    SELECT id FROM account_mail_jobs WHERE "expiresAt">now()+interval '10 seconds' AND "availableAt"<=now()
+    SELECT id FROM account_mail_jobs WHERE "expiresAt">now()+interval '10 seconds' AND ($4::boolean OR "availableAt"<=now())
       AND ($3::text IS NULL OR id=$3) AND (status='queued' OR (status='running' AND "leaseUntil"<now()))
     ORDER BY "availableAt",id FOR UPDATE SKIP LOCKED LIMIT $1
   ) UPDATE account_mail_jobs j SET status='running', "leaseUntil"=now()+interval '60 seconds',
     attempts=j.attempts+1, "leaseOwner"=$2 FROM ready WHERE j.id=ready.id RETURNING j.*`,
-    [limit, worker, jobId],
+    [limit, worker, jobId, Boolean(ignoreAvailableAt && jobId)],
   );
   const send =
     transport ??
@@ -302,6 +302,7 @@ export async function runMailBatch(
       if (!response.ok)
         throw new Error("Mail provider did not accept the request.");
     });
+  let sent = 0, failed = 0;
   for (const job of rows) {
     try {
       const payload = decryptMail(job.payload, config.jobSecret);
@@ -316,22 +317,25 @@ export async function runMailBatch(
         `UPDATE account_mail_jobs SET status='sent',payload='',"leaseUntil"=NULL,"leaseOwner"=NULL,"lastError"=NULL WHERE id=$1 AND "leaseOwner"=$2`,
         [job.id, worker],
       );
+      sent++;
     } catch {
-      // Retried by the next hourly run, until the link inside expires.
+      // Retried right away inside mail-dispatch waitUntil, and by the next
+      // scheduled run if still queued, until the link inside expires.
       await pool.query(
         `UPDATE account_mail_jobs SET status='queued',"leaseUntil"=NULL,"leaseOwner"=NULL,"lastError"='delivery_failed',
         "availableAt"=now()+interval '60 seconds'
         WHERE id=$1 AND "leaseOwner"=$2`,
         [job.id, worker],
       );
+      failed++;
     }
   }
-  if (!cleanup) return { processed: rows.length };
+  if (!cleanup) return { processed: rows.length, sent, failed };
   await pool.query(
     `UPDATE account_mail_jobs SET status='expired',payload='',"leaseUntil"=NULL,"leaseOwner"=NULL,"lastError"=NULL WHERE "expiresAt"<=now()+interval '10 seconds' AND status NOT IN ('sent','expired')`,
   );
   await pool.query(
     `DELETE FROM account_mail_jobs WHERE "createdAt"<now()-interval '2 days' AND status IN ('sent','expired')`,
   );
-  return { processed: rows.length };
+  return { processed: rows.length, sent, failed };
 }

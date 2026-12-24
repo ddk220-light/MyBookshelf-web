@@ -1,4 +1,4 @@
-import { cachedTask, getJson, DEFAULT_TIMEOUT_MS } from './http.js';
+import { abortableSleep, cachedTask, getJson, operationDeadline } from './http.js';
 
 const CALIL_ORIGIN = 'https://api.calil.jp';
 const AVAILABLE = new Set(['貸出可']);
@@ -101,7 +101,7 @@ async function fetchCheck({ appKey, isbn, systemId, session, deadlineAt }) {
 // check), never "not found".
 export const CALIL_MAX_BATCH_ISBNS = 30;
 
-export async function checkMany(library, isbns, { appKey = process.env.CALIL_APP_KEY, deadlineAt = Date.now() + DEFAULT_TIMEOUT_MS } = {}) {
+export async function checkMany(library, isbns, { appKey = process.env.CALIL_APP_KEY, deadlineAt = operationDeadline() } = {}) {
   const wanted = [...new Set((isbns || []).map(value => String(value || '').replace(/[^\dX]/gi, '')).filter(Boolean))].slice(0, CALIL_MAX_BATCH_ISBNS);
   if (!wanted.length) return new Map();
   if (!appKey) throw providerError('CATALOG_CONFIGURATION_REQUIRED', 'Calil is not configured on this server');
@@ -113,7 +113,7 @@ export async function checkMany(library, isbns, { appKey = process.env.CALIL_APP
       throw providerError('CATALOG_UNRECOGNIZED', 'Calil did not provide a polling session');
     }
     if (deadlineAt - Date.now() <= POLL_INTERVAL_MS) break;
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    await abortableSleep(POLL_INTERVAL_MS);
     payload = await fetchCheck({ appKey, isbn: wanted.join(','), systemId, session: payload.session, deadlineAt });
   }
   const answers = new Map();
@@ -126,7 +126,7 @@ export async function checkAvailability(library, isbn, { appKey = process.env.CA
   if (!appKey) throw providerError('CATALOG_CONFIGURATION_REQUIRED', 'Calil is not configured on this server');
   const systemId = library?.calilSystemId || library?.slug;
   if (!systemId) throw providerError('CATALOG_CONFIGURATION_REQUIRED', 'Calil system is not configured');
-  const deadlineAt = Date.now() + DEFAULT_TIMEOUT_MS;
+  const deadlineAt = operationDeadline();
   const key = `availability:calil:${library.id}:${isbn}`;
   return cachedTask(key, async () => {
     let payload = await fetchCheck({ appKey, isbn, systemId, deadlineAt });
@@ -137,7 +137,7 @@ export async function checkAvailability(library, isbn, { appKey = process.env.CA
       if (deadlineAt - Date.now() <= POLL_INTERVAL_MS) {
         throw providerError('CATALOG_TIMEOUT', 'Calil did not complete in time');
       }
-      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+      await abortableSleep(POLL_INTERVAL_MS);
       payload = await fetchCheck({ appKey, isbn, systemId, session: payload.session, deadlineAt });
     }
     if (payload?.continue === 1) throw providerError('CATALOG_TIMEOUT', 'Calil did not complete in time');

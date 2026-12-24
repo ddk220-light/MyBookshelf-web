@@ -4,6 +4,7 @@ import { useAccountSession } from '../../auth/AccountSessionProvider';
 import type { BookNavigation } from '../../bookNavigation';
 import { LibraryStateContext, useLibrary, type LibraryState } from '../../context';
 import { peekLegacyText } from '../../legacyHandoff';
+import { useMessages, type Messages } from '../../i18n';
 import { candidatesFor } from '../../searchMemory';
 import { useMediaQuery } from '../../useMediaQuery';
 import { HomeScreen } from '../home/HomeScreen';
@@ -42,11 +43,12 @@ const MOTION_MS = 520;
 export function forgetDeskMemory() { lastShelf = null; lastLayout = null; }
 
 /** The middle slot's name for assistive technology. */
-function slotLabel(pathname: string): string {
+function slotLabel(pathname: string, m: Messages): string {
   const page = pathname.replace(/^\/app\//, '');
-  if (page.startsWith('books/')) return 'Book';
-  if (page.startsWith('account/') || page.startsWith('settings/account/')) return 'Account';
-  return ({ report: 'Report a problem', privacy: 'Privacy', terms: 'Terms', about: 'About', 'settings/account': 'Account settings' } as Record<string, string>)[page] || 'Page';
+  if (page === 'reviews' || /^books\/[^/]+\/reviews$/.test(page)) return m.desk.slotReviews;
+  if (page.startsWith('books/')) return m.desk.slotBook;
+  if (page.startsWith('account/') || page.startsWith('settings/account/')) return m.desk.slotAccount;
+  return ({ report: m.panel.report, privacy: m.panel.privacy, terms: m.panel.terms, about: m.desk.about, 'settings/account': m.panel.accountSettings } as Record<string, string>)[page] || m.desk.slotPage;
 }
 
 /**
@@ -54,7 +56,7 @@ function slotLabel(pathname: string): string {
  * by the time a page closes: the rail's settings gear stands in for them.
  */
 function railButtonFor(root: HTMLElement | null, pathname: string): HTMLElement | null {
-  const fromSettings = /^\/app\/(account\/|settings\/account(\/|$)|report$|privacy$|terms$|about$)/.test(pathname);
+  const fromSettings = /^\/app\/(account\/|settings\/account(\/|$)|reviews$|report$|privacy$|terms$|about$)/.test(pathname);
   return fromSettings ? root?.querySelector<HTMLElement>('.desk-rail .desk-settings') || null : null;
 }
 
@@ -87,13 +89,14 @@ export function DeskLayout({ mode, notices, children }: { mode: LayoutMode; noti
   const navigationType = useNavigationType();
   const live = useLibrary();
   const { session } = useAccountSession();
+  const m = useMessages();
   const { pathname } = location;
   const routeState = location.state as (ShelfRouteState & BookNavigation) | null;
   // Phones: the shelf screen only (AppFrame draws every other page as released).
   const phone = mode === 'phone';
   const slotOpen = !phone && isSlotPath(pathname);
   const entry = ACCOUNT_ENTRY_PATH.test(pathname);
-  const bookMatch = /^\/app\/books\/([^/]+)$/.exec(pathname);
+  const bookMatch = /^\/app\/books\/([^/]+)(?:\/reviews)?$/.exec(pathname);
   const bookKey = useMemo(() => { try { return bookMatch ? decodeURIComponent(bookMatch[1]) : null; } catch { return null; } }, [bookMatch?.[1]]);
 
   // The results a page was opened from stay beside it: a book carries them in
@@ -212,11 +215,12 @@ export function DeskLayout({ mode, notices, children }: { mode: LayoutMode; noti
   }, [navigate]);
   const closeAfterBack = useRef<string | null>(null);
   const close = useCallback(() => {
-    const state = location.state as ShelfRouteState | null;
-    const steps = state?.overlay && state[state.overlay + 'Pushed'] ? 2 : 1;
+    const state = location.state as (ShelfRouteState & { fromBook?: boolean }) | null;
+    const baseSteps = state?.fromBook && /^\/app\/books\/[^/]+\/reviews$/.test(location.pathname) ? 2 : 1;
+    const steps = baseSteps + (state?.overlay && state[state.overlay + 'Pushed'] ? 1 : 0);
     const index = (window.history.state as { idx?: unknown } | null)?.idx;
     if (canGoBack() && typeof index === 'number' && index >= steps) { navigate(-steps); return; }
-    if (steps === 2 && typeof index === 'number' && index === 1) { closeAfterBack.current = location.pathname; navigate(-1); return; }
+    if (steps >= 2 && typeof index === 'number' && index >= 1) { closeAfterBack.current = location.pathname; navigate(-index); return; }
     shelfInPlace(state);
   }, [location.state, location.pathname, navigate, shelfInPlace]);
   useLayoutEffect(() => {
@@ -290,11 +294,18 @@ export function DeskLayout({ mode, notices, children }: { mode: LayoutMode; noti
     navigate(pathname + location.search, { replace: true, state: { ...rest, overlay: 'library', libraryPushed: Boolean(panelPushed) } });
   };
 
+  const focusRailSearch = useCallback(() => {
+    const input = document.getElementById('shelf-search');
+    if (input && !input.closest('[inert]')) { input.focus(); return; }
+    navigate('/', { state: null });
+    requestAnimationFrame(() => document.getElementById('shelf-search')?.focus());
+  }, [navigate]);
+
   const report: ReportFrom = bookKey ? { reportScreen: 'book', reportBookKey: bookKey } : { reportScreen: behind?.candidateId || (!slotOpen && routeState?.search) ? 'search' : 'shelf' };
   const wide = mode === 'wide';
   const side = phone ? null : wide
     ? <DeskColumn narrow={slotOpen} picking={picker.open} onChangeLibrary={openPicker} onClosePicker={picker.close} pickerQuery={pickerQuery} pickerReturn={pickerReturn} report={report} onSettings={settings.show} />
-    : <DeskRail onSettings={settings.show} open={settings.open} />;
+    : <DeskRail onSettings={settings.show} open={settings.open} onLibrary={openPicker} libraryOpen={picker.open} onSearch={focusRailSearch} replace={slotOpen} />;
   // While a page is open the shelf beside it is held as it was: it keeps the
   // address it was drawn for, so the change of address does not reach its
   // covers' links and the shelf is not drawn again in full (only the open
@@ -320,7 +331,7 @@ export function DeskLayout({ mode, notices, children }: { mode: LayoutMode; noti
       {notices}
       <div className={host('desk-stage')}>
         {slotOpen && <DeskSlotContext.Provider value={slot}>
-          <section ref={slotRef} className="desk-slot" tabIndex={-1} aria-label={slotLabel(pathname)}>
+          <section ref={slotRef} className="desk-slot" tabIndex={-1} aria-label={slotLabel(pathname, m)}>
             <div className="desk-slot-page">{children}</div>
           </section>
         </DeskSlotContext.Provider>}

@@ -3,7 +3,7 @@ import { ANONYMOUS_WEB_STORAGE_KEY, readAnonymousWebStateWithStatus } from './lo
 import { DOG_ANIMATION_STORAGE_KEY } from './localState';
 import { READING_LIGHT_STORAGE_KEY, APPEARANCE_STORAGE_KEY } from './readingLight';
 import { AVAILABILITY_CACHE_KEY, LOOKUP_PREFERENCES_KEY, READER_PREFERENCES_KEY, removeRetiredReaderCaches } from './readerState';
-import { ONE_SHELF_STORAGE_KEY, dismissAccountInvite, findSavedBook, isOnShelf, readOneShelfState, runOneShelfMigration, writeOneShelfState } from './oneShelfState';
+import { MAX_ANSWERS_COUNTED, ONE_SHELF_STORAGE_KEY, dismissAccountInvite, endHomeScreenNudge, findSavedBook, isOnShelf, localDay, noteAnswerSeen, noteVisitDay, readOneShelfState, runOneShelfMigration, writeOneShelfState } from './oneShelfState';
 import type { RecentBook } from './types';
 
 class MemoryStorage {
@@ -130,6 +130,36 @@ describe('mybookshelf.one-shelf.v1', () => {
     const storage = new MemoryStorage();
     dismissAccountInvite(storage);
     expect(Object.keys(JSON.parse(storage.getItem(ONE_SHELF_STORAGE_KEY)!)).sort()).toEqual(['accountInviteDismissed', 'version']);
+  });
+});
+
+describe('the home-screen nudge’s settings', () => {
+  it('counts answers up to a cap, remembers the first day, and ends for good', () => {
+    const storage = new MemoryStorage();
+    expect(readOneShelfState(storage)).toEqual({ version: 1 });
+    expect(noteAnswerSeen(storage)).toBe(true);
+    expect(noteAnswerSeen(storage)).toBe(true);
+    expect(readOneShelfState(storage).answersSeen).toBe(2);
+    writeOneShelfState({ answersSeen: MAX_ANSWERS_COUNTED }, storage);
+    expect(noteAnswerSeen(storage)).toBe(true);
+    expect(readOneShelfState(storage).answersSeen).toBe(MAX_ANSWERS_COUNTED);
+    // The first day is kept; only a later one counts as coming back.
+    expect(noteVisitDay('2026-12-04', storage)).toBe(false);
+    expect(noteVisitDay('2026-12-04', storage)).toBe(false);
+    expect(noteVisitDay('2026-12-05', storage)).toBe(true);
+    expect(readOneShelfState(storage).firstVisitDay).toBe('2026-12-04');
+    expect(endHomeScreenNudge('dismissed', storage)).toBe(true);
+    expect(readOneShelfState(storage)).toEqual({ version: 1, answersSeen: MAX_ANSWERS_COUNTED, firstVisitDay: '2026-12-04', homeScreenNudge: 'dismissed' });
+    expect(localDay(new Date(2026, 0, 9))).toBe('2026-01-09');
+  });
+
+  it('reads damaged values as unset, and never writes them', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(ONE_SHELF_STORAGE_KEY, JSON.stringify({ version: 1, homeScreenNudge: 'maybe', answersSeen: -3, firstVisitDay: 'yesterday' }));
+    expect(readOneShelfState(storage)).toEqual({ version: 1 });
+    writeOneShelfState({ answersSeen: 1.5 }, storage);
+    expect(JSON.parse(storage.getItem(ONE_SHELF_STORAGE_KEY)!)).toEqual({ version: 1 });
+    expect(noteAnswerSeen(null)).toBe(false);
   });
 });
 

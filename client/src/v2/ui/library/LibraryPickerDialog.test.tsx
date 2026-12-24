@@ -110,6 +110,8 @@ describe('library pop-up', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Find your library' })).not.toBeInTheDocument());
     expect(document.querySelector('.home-library')).toBeNull();
+    // A compact Choose a library button remains visible on mobile after removing the library.
+    expect(screen.getByRole('button', { name: 'Choose a library' })).toBeInTheDocument();
   });
 
   it('a long list shows how many of how many, and "Show 25 more" adds the next page of the same search', async () => {
@@ -315,6 +317,24 @@ describe('library pop-up', () => {
     } finally {
       layout.mockRestore();
     }
+  });
+
+  it('shows Catalog link only on unlinked libraries and displays the closest-only notice when falling back', async () => {
+    const unlinked = lib('vega:_itw_nypl', 'New York Public Library', {
+      city: 'New York',
+      region: 'New York',
+      country: 'US',
+      capabilities: { catalogLookup: false, publicAvailability: false, copyCounts: false, locationAvailability: false, callNumber: false, catalogLink: true },
+    });
+    stubApi({
+      discover: () => json({ libraries: [ANNA, unlinked], total: 2, nextOffset: null, closestOnly: true }),
+    });
+    renderShelf();
+    const dialog = await openFromPanel();
+    fireEvent.change(within(dialog).getByLabelText('City, town or library name'), { target: { value: 'New York' } });
+    expect(await within(dialog).findByText('New York Public Library')).toBeInTheDocument();
+    expect(within(dialog).getByText('Catalog link only')).toBeInTheDocument();
+    expect(within(dialog).getByText('No exact library match — showing nearby libraries.')).toBeInTheDocument();
   });
 
   it('Escape and Back close it; opening again starts empty', async () => {

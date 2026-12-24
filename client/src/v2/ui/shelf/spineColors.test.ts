@@ -35,8 +35,6 @@ describe('suggested plain covers (plan 2026-11-14, Part 2, edge case 3)', () => 
   it('the shelf backgrounds, the fade and the cover sheen match home.css', () => {
     const shelfBack = (selector: string) => new RegExp(selector.replace(/[[\]()'.]/g, '\\$&') + '\\s*\\{[^}]*--shelf-back:\\s*(#[0-9a-f]{6})').exec(homeCss)?.[1];
     expect(shelfBack(':root')).toBe(SHELF_BACKS.daylight);
-    expect(shelfBack(":root[data-reading-light='lamplight']")).toBe(SHELF_BACKS.lamplight);
-    expect(shelfBack(":root[data-reading-light='ink']")).toBe(SHELF_BACKS.ink);
     expect(homeCss).toMatch(/\.cover3d\.is-suggested \.cover3d-face \{ opacity: \.75; \}/);
     expect(SUGGESTION_OPACITY).toBe(0.75);
     // The plain cover's face: a white sheen from the top-left corner over the cover colour.

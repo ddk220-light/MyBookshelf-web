@@ -181,13 +181,15 @@ export async function loadInputs() {
     audit: parseCsv(read(`${EVIDENCE}/egranthalaya-audit-20261110/libraries.csv`)),
     diagnostics: json(`${EVIDENCE}/connector-host-diagnostics.json`),
     recheckKoha: json(`${EVIDENCE}/recheck-20261115-koha-results.json`),
+    verifyGate20261213: existsSync(resolve(ROOT, `${EVIDENCE}/verify-gate-20261213-results.json`))
+      ? json(`${EVIDENCE}/verify-gate-20261213-results.json`) : { results: [] },
     libmanExcluded: json(`${EVIDENCE}/libman-sweep-manifest.json`).excluded,
     recordIn,
   };
 }
 
 export function buildRows(inputs) {
-  const { entries, adapter, hostFor, hidden, summary, audit, diagnostics, recheckKoha, libmanExcluded } = inputs;
+  const { entries, adapter, hostFor, hidden, summary, audit, diagnostics, recheckKoha, verifyGate20261213, libmanExcluded } = inputs;
   const hiddenIds = new Set(hidden.libraryIds);
   // A directory entry is either a summary library or one of its routes (an
   // alternate connection counted under another entry, e.g. a union catalog).
@@ -198,6 +200,7 @@ export function buildRows(inputs) {
   for (const library of summary.libraries) summaryById.set(library.libraryId, library);
   const auditById = new Map(audit.map((row) => [row.libraryId, row]));
   const recheckPassed = new Map(recheckKoha.results.filter((result) => result.status === 'passed').map((result) => [result.id, result]));
+  const gatePassed = new Map((verifyGate20261213?.results || []).filter((result) => result.verdict === 'PASS' && Number(result.found) >= 5).map((result) => [result.libraryId, result]));
   const groupReason = new Map();
   for (const host of diagnostics.hosts) {
     const rule = RECORDED.groups.find((group) => group.classification === host.classification);
@@ -232,6 +235,8 @@ export function buildRows(inputs) {
     const latestRun = [...runs].sort((a, b) => String(a.finishedAt || a.startedAt || '').localeCompare(String(b.finishedAt || b.startedAt || ''))).at(-1);
     const latestDate = day(latestRun?.finishedAt || latestRun?.startedAt) || '2026-11-15';
 
+    const gateVerified = gatePassed.get(id);
+    if (gateVerified) return row('verified', `${gateVerified.found} of ${gateVerified.checked} books verified (13 Dec gate, ${gateVerified.listName})`, 'verify-gate-20261213-results.json', day(gateVerified.checkedAt), 'verified');
     const rechecked = recheckPassed.get(id);
     if (rechecked) return row('verified', `${rechecked.passedBooks} book verified (15 Nov recheck)`, 'recheck-20261115-koha-results.json', day(rechecked.completedAt), 'verified');
     if (summaryEntry?.verifiedBooks > 0) {

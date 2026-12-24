@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { HTML_SECURITY_POLICY } from '../shared/security-policy.mjs';
 import { SOURCE_REPOSITORY_URL } from '../shared/source-repository.mjs';
 import { policyTextPlugin } from '../shared/policy-effective-date.mjs';
+import { appShellFor } from '../shared/google-tag.mjs';
 
 // Short commit SHA sent with problem reports: Vercel's build variable, else
 // the local checkout, else empty (reports then carry no version).
@@ -23,6 +24,12 @@ export default defineConfig({
   // policyTextPlugin: Privacy and Terms carry their committed effective date
   // in the bundle (shared/policy-effective-date.mjs), never a placeholder.
   plugins: [react(), policyTextPlugin(), {
+    // The Google tag only on the real site: client/index.html keeps Google's
+    // snippet unchanged, and every build but Vercel's production build (local
+    // builds, the dev server, previews, CI) leaves it out (shared/google-tag.mjs).
+    name: 'google-tag-production-only',
+    transformIndexHtml: { order: 'pre', handler: html => appShellFor(html, process.env) },
+  }, {
     name: 'public-pages-preview',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {

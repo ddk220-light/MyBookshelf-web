@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readCatalogStoreConfig } from './config.js';
 import { createCatalogPolicy } from './policy.js';
+import { readBookAlertConfig } from './alerts.js';
 
 // GET /api/internal/catalog-maintenance: the daily job (plan 4.4), called by
 // Vercel Cron with `Authorization: Bearer <CRON_SECRET>`. Runs with the worker
@@ -13,6 +14,11 @@ import { createCatalogPolicy } from './policy.js';
 // function's time. It needs no database; its results go to the runtime log
 // only. Once server/data/front-page-results.json covers every one it does
 // nothing.
+//
+// Also in production only, and only with book alerts switched on
+// (BOOK_ALERTS=on, alerts.js), the run then checks the book alerts that are
+// due (alertChecks.js), capped, with the worker role and the same book check
+// as a reader's tap (`bookAlerts`, from the public router). Counts only.
 export const CATALOG_MAINTENANCE_PATH = '/api/internal/catalog-maintenance';
 
 const unavailable = res => res.status(503).json({ error: { code: 'MAINTENANCE_UNAVAILABLE', message: 'Catalog maintenance is unavailable.' } });
@@ -25,7 +31,13 @@ async function defaultFrontPage() {
   return work.hosts.length + work.memberLists.length + work.catalogLinks.length ? runFrontPageChecks(work) : { checked: 0, remaining: 0 };
 }
 
-export function createCatalogMaintenanceMiddleware({ env = process.env, policy = createCatalogPolicy(), connect = null, frontPage = defaultFrontPage } = {}) {
+async function defaultAlertChecks(options) {
+  const { createPgAlertRows, runAlertChecks } = await import('./alertChecks.js');
+  return runAlertChecks({ ...options, rows: createPgAlertRows(options.db) });
+}
+
+export function createCatalogMaintenanceMiddleware({ env = process.env, policy = createCatalogPolicy(), connect = null, frontPage = defaultFrontPage,
+  bookAlerts = () => null, alertChecks = defaultAlertChecks } = {}) {
   let db = null;
   const maintain = async config => {
     if (!config.workerDatabaseUrl) return null;
@@ -41,6 +53,17 @@ export function createCatalogMaintenanceMiddleware({ env = process.env, policy =
       return null;
     }
   };
+  // After the maintenance, with its verified worker connection.
+  const checkAlerts = async config => {
+    const alertConfig = readBookAlertConfig(env, { durable: config.storeEnabled && Boolean(config.workerDatabaseUrl), bucketSecret: config.bucketSecret });
+    const alerts = bookAlerts?.();
+    if (env.VERCEL_ENV !== 'production' || !alertConfig.enabled || !alerts || !db) return null;
+    try {
+      return await alertChecks({ db, check: alerts.check, library: alerts.library, bookPath: alerts.bookPath, policyFor: policy.policyFor, config: alertConfig });
+    } catch {
+      return null;
+    }
+  };
   const middleware = async (req, res, next) => {
     if (req.path !== CATALOG_MAINTENANCE_PATH) return next();
     res.set({ 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' });
@@ -52,10 +75,13 @@ export function createCatalogMaintenanceMiddleware({ env = process.env, policy =
     }
     if (req.method !== 'GET') return res.status(405).end();
     // Both run to their end before the answer: the function may stop once it is sent.
-    const [maintained, checked] = await Promise.all([maintain(config),
+    const [maintained, checked] = await Promise.all([
+      maintain(config).then(async result => (result ? { result, alerts: await checkAlerts(config) } : null)),
       env.VERCEL_ENV === 'production' ? Promise.resolve().then(frontPage).catch(() => null) : null]);
     if (!maintained) return unavailable(res);
-    return res.json({ ...maintained, ...(checked ? { frontPage: { checked: checked.checked, remaining: checked.remaining } } : {}) });
+    const alerts = maintained.alerts;
+    return res.json({ ...maintained.result, ...(checked ? { frontPage: { checked: checked.checked, remaining: checked.remaining } } : {}),
+      ...(alerts ? { alertChecks: { due: alerts.due, checked: alerts.checked, found: alerts.found, mailed: alerts.mailed, skipped: alerts.skipped } } : {}) });
   };
   middleware.close = async () => { await db?.end?.(); db = null; };
   return middleware;

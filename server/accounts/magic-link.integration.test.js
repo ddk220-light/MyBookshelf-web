@@ -89,17 +89,33 @@ test(
       (error) => error.status === 429 && error.code === "RATE_LIMITED",
     );
 
-    // B10: an existing, verified account gets a link; any other address gets
-    // the same answer and no email.
+    // B10 + passwordless signup: an existing verified account and a new email
+    // both get a sign-in link; an unverified password signup gets the same
+    // answer and no email.
     const reader = await create("another synthetic password");
     const unverified = await create("an unverified synthetic password", false);
+    const freshEmail = randomUUID() + "@example.test";
     const known = await actions.requestMagicLink({ email: reader.email }, ip(), new Headers());
-    const unknown = await actions.requestMagicLink({ email: randomUUID() + "@example.test" }, ip(), new Headers());
+    const unknown = await actions.requestMagicLink({ email: freshEmail }, ip(), new Headers());
     const pending = await actions.requestMagicLink({ email: unverified.email }, ip(), new Headers());
     assert.deepEqual(known, unknown);
     assert.deepEqual(known, pending);
     assert.deepEqual(known, { status: "check-email", message: "If that address has an account, a link is on its way." });
     assert.equal((await mails(unverified.authUserId, "magicLink")).length, 0);
+    const freshJobs = (await admin.query("SELECT * FROM account_mail_jobs WHERE \"authUserId\" IS NULL AND kind='magicLink' ORDER BY \"createdAt\"")).rows;
+    assert.ok(freshJobs.length >= 1, "a passwordless signup link is queued for a new email");
+    const freshPayload = decryptMail(freshJobs[freshJobs.length - 1].payload, config.jobSecret);
+    assert.equal(freshPayload.to, freshEmail);
+    assert.deepEqual(await actions.linkInfo({ kind: "magic-link", token: freshPayload.token }, ip()), { status: "valid", email: freshEmail });
+    const freshCookies = [];
+    assert.deepEqual(
+      await actions.magicLinkSignIn({ token: freshPayload.token }, ip(), new Headers(), (c) => freshCookies.push(c)),
+      { status: "signed-in", email: freshEmail },
+    );
+    const freshSession = await service.identity(cookieHeaders(freshCookies));
+    assert.equal(freshSession.status, "authenticated");
+    assert.equal(freshSession.user.email, freshEmail);
+    assert.equal(freshSession.needsProfileCompletion, false);
     const [job] = await mails(reader.authUserId, "magicLink");
     assert.ok(job, "a log-in email is queued");
     const lifetime = new Date(job.expiresAt) - new Date(job.createdAt);

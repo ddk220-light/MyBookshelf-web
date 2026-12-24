@@ -15,10 +15,15 @@ import { PublicV2ValidationError, parseHoldingsCheck, parseHoldingsLookup, parse
 //   POST /holdings/lookup  stored answers only, no catalog request (shelf badges)
 //   POST /holdings/check   stored answer, else one live check (book page),
 //                          within a budget per library and per client
-//   POST /holdings/search  NDJSON result marking (background check for results)
+//   POST /holdings/search  NDJSON result marking (background check for results),
+//                          within a budget per library and per client
 //   POST /library-requests request to add a library: text and a count, plus
 //                          an optional name and email (kept 90 days)
 //   POST /problem-reports  report a problem, with the same optional details
+//
+// A "not found" answer carries `alert: true` when the reader may ask for a
+// book alert there (catalog-store/alerts.js: alerts switched on, and a library
+// whose rules allow background checks), so the app makes no extra request.
 //
 // The app's answers: found, not_found, unconfirmed (the catalog answered but
 // did not prove this edition), unknown (couldn't check). `unconfirmed` stays
@@ -44,6 +49,8 @@ export const FUNCTION_WORK_MS = 110_000;
 // The app waits a little longer than that (useLibraryAnswer). A check still
 // running then finishes in the background (FUNCTION_WORK_MS).
 export const CHECK_REPLY_MS = 60_000;
+// The client name the weekly book-alert checks' budget is kept under.
+export const ALERT_CHECK_CLIENT = 'book-alert-checks';
 
 const settleWithin = (promise, ms) => new Promise(resolve => {
   const timer = setTimeout(() => resolve(null), Math.max(0, ms));
@@ -144,6 +151,10 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
   const budgetFor = async (libraryId, address) => {
     try { return (await store.checkBudget?.take({ libraryId, address })) || 'ok'; } catch { return 'ok'; }
   };
+  // The same for a marking run (POST /holdings/search), with buckets of its own.
+  const marksBudgetFor = async (libraryId, address) => {
+    try { return (await store.marksBudget?.take({ libraryId, address })) || 'ok'; } catch { return 'ok'; }
+  };
   // A library whose catalog policy forbids storing availability (BiblioCommons,
   // catalog-store/policy.js): nothing is read from the answer store, and its
   // log rows keep no book key and no found count, so the log never holds
@@ -155,6 +166,10 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
       const rows = await store.answers.readAnswers(libraryId, identities);
       return Array.isArray(rows) ? rows : [];
     } catch { return []; } // Store down: nothing stored, never "not found".
+  };
+
+  const alertOffered = (libraryId, library, bookKey) => {
+    try { return Boolean(store.alerts?.offered({ libraryId, library, bookKey })); } catch { return false; }
   };
 
   function libraryFor(libraryId) {
@@ -169,7 +184,7 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
     const { libraryId, books: items } = parseHoldingsLookup(req.body);
     if (!libraryFor(libraryId)) return res.status(404).json(publicError('LIBRARY_NOT_FOUND', 'This library is not in the directory.'));
     const shelf = items.map(item => ({ ...keyIdentity(libraryId, item.bookKey), ...(item.isbn13 ? { isbn13: item.isbn13 } : {}),
-      ...(item.workId ? { workId: item.workId } : {}) }));
+      ...(item.workId ? { workId: item.workId } : {}), ...(item.title ? { title: item.title } : {}) }));
     const key = id => `${id.kind}\u0000${id.value}`;
     const identitiesOf = new Map(shelf.map(book => [book.bookKey, identitiesFor(libraryId, book)]));
     const rows = await readStored(libraryId, [...new Map([...identitiesOf.values()].flat().map(id => [key(id), id])).values()]);
@@ -179,6 +194,19 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
       const stored = storedAnswer(rows.filter(row => own.has(key(row))), askedIdentity(libraryId, book, 'work'));
       if (stored?.outcome === 'found') answers[book.bookKey] = 'found';
       else if (stored && definiteNotFound(stored, book, libraryId)) answers[book.bookKey] = 'not_found';
+    }
+    // Always-Hybrid: for unresolved shelf books that carry a title, check
+    // `popular_holdings` by normalized title key (DB only, zero live requests).
+    if (store.popularHoldings && keeps(libraryId)) {
+      const unresolved = shelf.filter(book => !answers[book.bookKey] && book.title);
+      if (unresolved.length) {
+        try {
+          const titleHits = await store.popularHoldings.searchHoldingsBatch(libraryId, unresolved);
+          for (const [bookKey, hit] of titleHits) {
+            if (hit?.outcome === 'found') answers[bookKey] = 'found';
+          }
+        } catch { /* Fail open: no badge, never "not found". */ }
+      }
     }
     res.json({ answers });
     return { durationMs: now() - startedAt };
@@ -211,7 +239,12 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
       : await (typeof books.checkDetails === 'function' ? books.checkDetails(bookKey) : books.resolve(bookKey)); }
     catch (error) { metadataFailed = true; noteDetailsFailure(error); }
     if (!resolved && !metadataFailed) return res.status(404).json(publicError('BOOK_NOT_FOUND', 'No public book details were found.'));
-    const book = { ...trustedIdentity(libraryId, bookKey, resolved), title: resolved?.title || '', authors: resolved?.authors || [] };
+    const book = {
+      ...trustedIdentity(libraryId, bookKey, resolved),
+      ...(Array.isArray(resolved?.isbns) && resolved.isbns.length ? { isbns: resolved.isbns } : {}),
+      title: resolved?.title || '',
+      authors: resolved?.authors || [],
+    };
     const handoff = catalogHandoffFor({ entry, library, book: resolved || (book.isbn13 ? { isbn13: book.isbn13 } : undefined) });
     // The answer's own link is used only when the adapter said it is this
     // book's record (`catalogLinkKind` carried from the provider through the
@@ -222,12 +255,16 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
       const catalogUrl = recordUrl || safeCatalogUrl(handoff?.catalogUrl);
       const reason = answerReason(answer, found);
       const matches = answer === 'found' ? shownMatches(found?.matches, library, entry) : [];
+      const alert = answer === 'not_found' && alertOffered(libraryId, library, bookKey);
       res.json({ answer, ...(reason ? { reason } : {}), ...(catalogUrl ? { catalogUrl, catalogLinkKind: recordUrl ? 'record' : handoff.catalogLinkKind } : {}),
-        ...(matches.length ? { matches } : {}) });
+        ...(matches.length ? { matches } : {}), ...(alert ? { alert: true } : {}) });
       usage({ kind: 'book_check', libraryId, ...(keeps(libraryId) ? { bookKey } : {}), outcome: answer, ...(source ? { source } : {}), durationMs: now() - startedAt });
     };
     const stored = await lookup.storedFor({ library: entry, book });
-    if (stored) {
+    // The weekly alert check looks again past a stored "not found" (kept 30
+    // days), so a book that arrived since is seen within the week; a stored
+    // "found" is still used.
+    if (stored && !(weeklyChecks.has(req) && appAnswer(stored, book, libraryId) !== 'found')) {
       try { lookup.noteStored?.({ library: entry, book, answer: stored, durationMs: now() - startedAt }); } catch { /* The log never alters a response. */ }
       return reply(appAnswer(stored, book, libraryId), 'stored', stored);
     }
@@ -281,6 +318,9 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
   // book that is neither marked nor in `notFound` (so it includes
   // `couldntCheck`, books whose rows did not match, and books not asked).
   // No mark never means "not in the library".
+  // `skipped: true` is on the last line only when no check ran at all
+  // (background checks are off for this library), so the app shows no
+  // verdict for a search that was never made.
   const identify = key => (typeof books.summary === 'function' ? books.summary(key) : books.resolve(key));
 
   async function holdingsSearch(req, res) {
@@ -304,13 +344,22 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
       ? onCatalogOrigin(item.catalogUrl, library, entry) : undefined);
     const finish = outcome => {
       const unchecked = keys.filter(key => !marked.has(key) && !answered.has(key));
-      write({ type: 'done', unchecked, notFound: keys.filter(key => answered.has(key)), couldntCheck: unchecked.filter(key => failed.has(key)) });
+      write({ type: 'done', unchecked, notFound: keys.filter(key => answered.has(key)), couldntCheck: unchecked.filter(key => failed.has(key)),
+        ...(outcome === 'skipped' ? { skipped: true } : {}) });
       if (!res.writableEnded) res.end();
       usage({ kind: 'result_marks', queryText: query, libraryId, outcome, resultCount: keys.length, ...(keeps(libraryId) ? { foundCount: marked.size } : {}),
         ...(sources.size ? { source: sources.size > 1 ? 'mixed' : [...sources][0] } : {}), durationMs: now() - startedAt });
     };
     if (!store.config.backgroundChecksEnabled || store.policyFor(libraryId)?.backgroundChecks === false || !library.capabilities?.publicAvailability) {
       return finish('skipped');
+    }
+    // Over the library's or this client's budget of marking runs (a library
+    // page's search box starts one on arrival, and anyone can link to it):
+    // every book is "couldn't check", never "not found", and the catalog is
+    // not asked.
+    if (await marksBudgetFor(libraryId, req.ip) !== 'ok') {
+      for (const key of keys) failed.add(key);
+      return finish('busy');
     }
     const controller = new AbortController();
     const abandon = () => { if (!res.writableEnded) controller.abort(); };
@@ -378,6 +427,27 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
     }
   }
 
+  // The weekly book-alert check (catalog-store/alertChecks.js) is exactly a
+  // reader's tap on the book page: this same handler, with the same stored
+  // answers (but not a stored "not found"), lookup, request budget and
+  // "found" rule. Its budget is kept under
+  // one client name; the answer comes back to the runner instead of a reply.
+  const weeklyChecks = new WeakSet();
+  async function checkLikeATap({ libraryId, bookKey }) {
+    let body = null;
+    const res = {
+      statusCode: 200, writableEnded: false, destroyed: false,
+      status(code) { this.statusCode = code; return this; },
+      json(value) { body = value; this.writableEnded = true; return this; },
+      on() { return this; }, off() { return this; }, once() { return this; },
+    };
+    const req = { body: { libraryId, bookKey }, ip: ALERT_CHECK_CLIENT };
+    weeklyChecks.add(req);
+    await holdingsCheck(req, res);
+    if (res.statusCode !== 200 || !body) return { answer: 'unknown' };
+    return { answer: body.answer, ...(body.reason ? { reason: body.reason } : {}) };
+  }
+
   function submission(handler) {
     return async (req, res) => {
       let parsed;
@@ -396,6 +466,7 @@ export function createHoldingsRoutes({ directory, books, lookup, store, now = ()
     holdingsLookup,
     holdingsCheck,
     holdingsSearch,
+    checkLikeATap,
     libraryRequest: submission({ parse: parseLibraryRequest, submit: (value, context) => store.submissions.libraryRequest(value, context) }),
     problemReport: submission({ parse: parseProblemReport, submit: (value, context) => store.submissions.problemReport(value, context) }),
   });

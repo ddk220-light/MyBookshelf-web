@@ -59,14 +59,14 @@ describe('own matches', () => {
     expect(entries.map(entry => [entry.key, entry.mine])).toEqual([['v1:openlibrary:OL5W', true]]);
   });
 
-  it('show nine at most and group duplicate records for display as the search page does', () => {
+  it('show twelve at most and group duplicate records for display as the search page does', () => {
     const publicBooks = [
       book('v1:openlibrary:OL100W', 'Same Book', ['Same Author'], { workId: 'OL100W' }),
       book('v1:isbn:9781111111111', 'Same Book', ['Same Author'], { workId: 'OL100W', isbn13: '9781111111111' }),
-      ...Array.from({ length: 12 }, (_, index) => book('v1:openlibrary:OL' + (200 + index) + 'W', 'Title ' + index, ['Author ' + index])),
+      ...Array.from({ length: 15 }, (_, index) => book('v1:openlibrary:OL' + (200 + index) + 'W', 'Title ' + index, ['Author ' + index])),
     ];
     const entries = resultEntries({ savedBooks: [], ownKeys: [], publicBooks, candidateId: 'c4' });
-    expect(entries).toHaveLength(9);
+    expect(entries).toHaveLength(12);
     expect(entries[0].key).toBe('v1:openlibrary:OL100W');
     expect(entries[1].key).toBe('v1:openlibrary:OL200W');
   });

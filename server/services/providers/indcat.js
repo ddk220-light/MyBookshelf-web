@@ -1,5 +1,6 @@
-import { cachedTask, enqueueTask, getText, peekCachedTask } from './http.js';
+import { cachedTask, getText, operationDeadline, peekCachedTask } from './http.js';
 import { attributes, text, firstIsbn, catalogError } from './catalogMarkup.js';
+import { sanitizeCatalogTerm } from './connectorBase.js';
 import { validateAndNormalize } from '../isbn.js';
 import ISBN from 'isbn3';
 import { createRefusalLatch } from './refusalLatch.js';
@@ -139,8 +140,8 @@ export function parseIndcatRecord(html, library, recordId, expectedIsbn = null, 
 
 async function read(url, options = {}) {
   if (refusals.has(ORIGIN)) throw catalogError('Catalog access was refused', 'CATALOG_PROVIDER_BLOCKED');
-  // Use the shared reader's one bounded retry for idempotent GET failures.
-  // Anonymous search POSTs are not replayed, and refusals are never retried.
+  // Use the shared reader's bounded retry for idempotent record reads;
+  // anonymous search POSTs and form GETs pass `retries: 0`.
   const response = await getText(url, { maxResponseBytes: 2 * 1024 * 1024, redirect: 'manual', ...options });
   if ([401, 403, 429].includes(response.status)) { refusals.add(ORIGIN); throw catalogError('Catalog access was refused', 'CATALOG_PROVIDER_BLOCKED'); }
   if (!response.ok || response.url !== url) throw catalogError('Catalog request failed', 'CATALOG_UNAVAILABLE');
@@ -173,7 +174,7 @@ function mergeCookies(session, headers) {
 function formSession(code, deadlineAt) {
   const generation = sessionGeneration;
   return cachedTask(`indcat:session:${generation}`, async () => {
-    const home = await read(scopeUrl(code), { deadlineAt });
+    const home = await read(scopeUrl(code), { deadlineAt, retries: 0 });
     const fields = inputs(markup(home.text));
     if (fields.part_uni !== code || !/^[a-zA-Z0-9_-]{16,128}$/.test(fields.csrf_test_name || '')) throw catalogError('Catalog search form changed');
     const session = { generation, token: fields.csrf_test_name, cookies: new Map(), fresh: true };
@@ -183,7 +184,7 @@ function formSession(code, deadlineAt) {
 }
 async function post(code, session, form, deadlineAt) {
   const body = new URLSearchParams({ ...form, csrf_test_name: session.token });
-  const response = await read(`${ORIGIN}${PATH}`, { deadlineAt, method: 'POST',
+  const response = await read(`${ORIGIN}${PATH}`, { deadlineAt, method: 'POST', retries: 0,
     headers: { Cookie: [...session.cookies.values()].join('; '), Referer: scopeUrl(code), 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() });
   mergeCookies(session, response.headers);
   return response;
@@ -192,9 +193,9 @@ async function post(code, session, form, deadlineAt) {
 // index.js, uses it for every term); 'title' would search titles only. The
 // form names the institution (part_uni), so every row is its record.
 const SEARCH_FIELD = 'allfields';
-async function search(library, query, isbn = false, deadlineAt = Date.now() + 60_000) {
+async function search(library, query, isbn = false, deadlineAt = operationDeadline(60_000)) {
   const code = config(library);
-  return cachedTask(`indcat:search:${code}:${isbn}:${query}`, () => enqueueTask('indcat', async () => {
+  return cachedTask(`indcat:search:${code}:${isbn}:${query}`, async () => {
     // An ISBN query lists every equivalent form (ISBN-13 and ISBN-10). The
     // `isbn` field's exact search matches one form only, while a free
     // all-fields search matches any listed number (checked live: 8173711461
@@ -205,17 +206,20 @@ async function search(library, query, isbn = false, deadlineAt = Date.now() + 60
       opt: 'free', submit: 'Search', limits: '10' };
     let session = await formSession(code, deadlineAt), reused = !session.fresh;
     session.fresh = false;
-    let result;
+    let parsed;
     try {
-      result = await post(code, session, form, deadlineAt);
+      const result = await post(code, session, form, deadlineAt);
+      parsed = parseIndcatSearch(result.text, code);
     } catch (error) {
-      if (!reused || error.code !== 'CATALOG_UNAVAILABLE') throw error;
+      // CodeIgniter can answer an expired session/CSRF either with HTTP 500
+      // (CATALOG_UNAVAILABLE) or an HTTP 200 form/error page (CATALOG_UNRECOGNIZED).
+      if (!reused || (error.code !== 'CATALOG_UNAVAILABLE' && error.code !== 'CATALOG_UNRECOGNIZED')) throw error;
       if (sessionGeneration === session.generation) sessionGeneration++;
       session = await formSession(code, deadlineAt);
       session.fresh = false;
-      result = await post(code, session, form, deadlineAt);
+      const result = await post(code, session, form, deadlineAt);
+      parsed = parseIndcatSearch(result.text, code);
     }
-    const parsed = parseIndcatSearch(result.text, code);
     // A successful scoped search already independently proves membership for
     // these exact records. Reuse that short-lived proof when a result opens,
     // rather than repeating up to four ISBN searches within the read budget.
@@ -223,15 +227,15 @@ async function search(library, query, isbn = false, deadlineAt = Date.now() + 60
     // keyed by both institution and record, never title or ISBN.
     await Promise.all(parsed.records.map(record => cachedTask(`indcat:member:${code}:${record.recordId}`, async () => true)));
     return parsed;
-  }, { deadlineAt }), { deadlineAt });
+  }, { deadlineAt });
 }
 // The first result page (ten rows). A search that lists more is flagged
 // (`hasMore`), so the shortened list never stands for the whole search.
 export async function searchCatalog(library, query) {
-  const { records, total } = await search(library, query);
+  const { records, total } = await search(library, sanitizeCatalogTerm(query) || String(query || '').slice(0, 160));
   return total > records.length ? Object.assign([...records], { hasMore: true }) : records;
 }
-export async function resolveCatalogRecord(library, recordId, expectedIsbn = null, deadlineAt = Date.now() + 60_000, confirmedMemberRecord = false) {
+export async function resolveCatalogRecord(library, recordId, expectedIsbn = null, deadlineAt = operationDeadline(60_000), confirmedMemberRecord = false) {
   const code = config(library);
   confirmedMemberRecord ||= peekCachedTask(`indcat:member:${code}:${recordId}`) === true;
   const raw = await cachedTask(`indcat:record:${code}:${recordId}`, async () => {
@@ -255,7 +259,7 @@ export async function resolveCatalogRecord(library, recordId, expectedIsbn = nul
 export async function checkAvailability(library, value) {
   const isbn = validateAndNormalize(value);
   if (!isbn) throw catalogError('ISBN required', 'CATALOG_EXACT_ISBN_REQUIRED');
-  const deadlineAt = Date.now() + 100_000;
+  const deadlineAt = operationDeadline(100_000);
   // One scoped search covers both forms of the ISBN (isbnQuery).
   const result = await search(library, isbnQuery(isbn), true, deadlineAt);
   let unresolved = false;
@@ -280,7 +284,8 @@ export async function checkAvailability(library, value) {
 // search and its first ten rows, each linking to its record.
 export async function librarySearch(library, term) {
   const code = config(library);
-  const { records } = await search(library, String(term || '').slice(0, 160));
+  const cleaned = sanitizeCatalogTerm(term);
+  const { records } = await search(library, cleaned || String(term || '').slice(0, 160));
   return records.map(record => ({ ...record, catalogUrl: recordUrl(code, record.recordId), catalogLinkKind: 'record' }));
 }
 

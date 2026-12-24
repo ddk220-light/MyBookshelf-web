@@ -117,7 +117,7 @@ export function createResolver({ places, aliases }) {
   }
   const GENERIC = new Set(['main road', 'road', 'district', 'india', 'na', 'city', 'town', 'college', 'campus', 'library', 'central library']);
   const statesOfPlaces = (text) => {
-    const parts = String(text || '').split(/[,;/()\n]|\.(?!\w\.)|\bdist(?:rict)?\b\.?|\btal(?:uka)?\b\.?/i).map(norm).filter((part) => part && !GENERIC.has(part));
+    const parts = String(text || '').split(/[,;/()\n]|\.(?!\w\.)|\bdist(?:t|rict)?\b\.?|\b(?:tal(?:uka)?|tah(?:sil)?|tq)\b\.?|\s+-\s*|\s*-\s+/i).map(norm).filter((part) => part && !GENERIC.has(part));
     const found = new Map();
     for (const part of parts) {
       const states = placeStates.get(part);

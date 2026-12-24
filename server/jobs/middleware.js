@@ -74,28 +74,47 @@ export function createJobMiddleware({ env = process.env } = {}) {
         });
       }
       const ledger = maintenance.maintenance.ledger;
+      // The job runs once a month (vercel.json), so each queue is worked
+      // until it is empty, a batch at a time, within a time budget that
+      // leaves room under the function's 120-second limit. A failed item
+      // waits for its retry time, so it is not taken again in this run.
+      const started = Date.now();
+      const drain = async (batch, limit) => {
+        let processed = 0;
+        for (;;) {
+          const result = await batch(limit);
+          processed += result.processed;
+          if (result.processed < limit || Date.now() - started > 60000)
+            return { processed };
+        }
+      };
       const deletion = ledger
-        ? await runDeletionBatch(
-            pool,
-            { ledger, purge: maintenance.maintenance.purgeDeletion },
-            { limit: 1 },
+        ? await drain(
+            (limit) =>
+              runDeletionBatch(
+                pool,
+                { ledger, purge: maintenance.maintenance.purgeDeletion },
+                { limit },
+              ),
+            5,
           )
         : { processed: 0, unavailable: true };
-      const providers = await runProviderCleanupBatch(pool, config, {
-        ledger,
-        limit: 2,
-      });
+      const providers = await drain(
+        (limit) => runProviderCleanupBatch(pool, config, { ledger, limit }),
+        10,
+      );
       const mail =
         env.RESEND_API_KEY && env.ACCOUNTS_MAIL_FROM
-          ? await runMailBatch(pool, config, { limit: 5 })
+          ? await drain((limit) => runMailBatch(pool, config, { limit }), 10)
           : { processed: 0, unavailable: true };
       await pool.query("SELECT public.account_retention()");
       if (ledger) {
         await ledger.providerJobs();
         await ledger.pruneExpired();
       }
-      // The job runs hourly (vercel.json); mail is normally sent right after
-      // it is queued, so mail still queued after two runs is delayed.
+      // Mail is normally sent right after it is queued, and this run has just
+      // worked every queue, so anything still waiting here failed: the run
+      // reports unhealthy and the health check fails until a run succeeds.
       const alerts = (
         await pool.query(`SELECT
     EXISTS(SELECT 1 FROM account_deletions WHERE status<>'cleaned' AND "requestedAt"<now()-interval '24 hours') AS "deletionOverdue",

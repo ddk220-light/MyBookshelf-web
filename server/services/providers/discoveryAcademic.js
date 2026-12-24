@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import ISBN from 'isbn3';
-import { getText, cachedTask, DEFAULT_TIMEOUT_MS } from './http.js';
+import { getText, cachedTask, operationDeadline, DEFAULT_TIMEOUT_MS } from './http.js';
 import { validateAndNormalize } from '../isbn.js';
 import { attributes, catalogError, quoteFreeQuery, startsWithArticle, withoutLeadingArticle } from './catalogMarkup.js';
 import { parseAcademicResponse, recordFingerprint, normalizeCatalogTitle, rejectChallenge, parseEasylibAvailability, parseDarshanIsbn, parseLibsoftDetails } from './discoveryAcademicParsers.js';
 
 const CONFIGS = JSON.parse(readFileSync(new URL('./discoveryAcademicConfigs.json',import.meta.url),'utf8'));
-const MAX_QUERY_BYTES=80, MAX_RECORD_LENGTH=180, MAX_RESULTS=20;
+const MAX_QUERY_BYTES=240, MAX_RECORD_LENGTH=180, MAX_RESULTS=20;
 function boundedQuery(value) {
   if(typeof value!=='string')throw catalogError('A catalog query is required');
   const trimmed=value.normalize('NFKC').replace(/\s+/g,' ').trim();
@@ -225,18 +225,18 @@ async function enriched(b,c,read){
   return b;
 }
 export async function searchCatalog(library,query){
-  const c=config(library),q=boundedQuery(query),deadlineAt=Date.now()+DEFAULT_TIMEOUT_MS;
+  const c=config(library),q=boundedQuery(query),deadlineAt=operationDeadline(DEFAULT_TIMEOUT_MS);
   return cachedTask(`academic-search:${library.academicCatalogId}:${q}`,async()=>finish(await fetchQuery(library,q,'title',deadlineAt),c,q),{deadlineAt});
 }
 // The one library search (libraryBookSearch.js): one search in SEARCH_FIELD,
 // and its rows, each a record of this library's catalog.
 export async function librarySearch(library,term){
-  const c=config(library),q=boundedQuery(term),deadlineAt=Date.now()+DEFAULT_TIMEOUT_MS;
+  const c=config(library),q=boundedQuery(term),deadlineAt=operationDeadline(DEFAULT_TIMEOUT_MS);
   const {read:_,...result}=await fetchQuery(library,q,'search',deadlineAt);
   return finish(result,c,q);
 }
 export async function resolveCatalogRecord(library,id){
-  const c=config(library),[q,key]=decodeRecord(id),deadlineAt=Date.now()+DEFAULT_TIMEOUT_MS;
+  const c=config(library),[q,key]=decodeRecord(id),deadlineAt=operationDeadline(DEFAULT_TIMEOUT_MS);
   const result=await fetchQuery(library,q,'title',deadlineAt),b=result.records.find(b=>recordFingerprint(b)===key);
   if(!b)return null;
   const rich=await enriched(b,c,result.read);
@@ -277,7 +277,7 @@ function combinedObservation(matches,c,matchKind,complete){
   return value;
 }
 export async function checkAvailability(library,isbn,title,author){
-  const c=config(library),exact=validateAndNormalize(isbn),deadlineAt=Date.now()+DEFAULT_TIMEOUT_MS;let completeEmpty=false,firstError=null;
+  const c=config(library),exact=validateAndNormalize(isbn),deadlineAt=operationDeadline(DEFAULT_TIMEOUT_MS);let completeEmpty=false,firstError=null;
   const usableTitle=typeof title==='string'&&title.trim()&&!/^ISBN\s+\d/i.test(title);
   // An ISBN alone, at a catalog with no ISBN index: this lookup cannot run
   // here. That is not a failure of the catalog and says nothing about absence.

@@ -111,6 +111,10 @@ export function createCatalogLookup({
   // The host gate and the per-instance concurrency limit count by it; the
   // circuit and the health record keep each host name.
   paceHost = pacingHostOf,
+  // Always-Hybrid popular catalog DB reader (catalog-store/popularHoldings.js):
+  // returns instant `found` hits (with ranked matches) for storable libraries;
+  // misses fail open to `holdings_answers` and then the live OPAC check.
+  popularHoldings = null,
 } = {}) {
   const rowsCache = new Map();
   const robotsCheck = robots ? url => robots.check(url) : null;
@@ -221,7 +225,8 @@ export function createCatalogLookup({
         if (parentSignal?.aborted) throw coded('Catalog check was cancelled', 'CATALOG_ABORTED');
         event.started = true;
         const work = withCatalogSuboperation({ maxRequests, signal: controller.signal,
-          minIntervalMs: platform.minIntervalMs || 0, gate: routeGate, noRetries: tryOnce }, task);
+          minIntervalMs: platform.minIntervalMs || 0, gate: routeGate, noRetries: tryOnce,
+          hostRequests: tryOnce ? 1 : platform.hostConcurrency }, task);
         const value = await settleBy(work, routeDeadline, parentSignal, now);
         event.value = value;
         event.answer = observed(route, value);
@@ -485,7 +490,7 @@ export function createCatalogLookup({
         // every request waits for the host's shared pacing (gateFor).
         const run = () => runBookCheck({ entry, library: view, provider, book, bookKey, parsed, ownRecord, lookupKind, editionScope, books, attemptedAt,
           budget: { maxRequests: Infinity, deadlineAt: deadline, signal: workSignal, robots: robotsCheck, minIntervalMs: platform.minIntervalMs,
-            gate: gateFor(platform, deadline), noRetries: tryOnce, requestTimeoutMs: REQUEST_TIMEOUT_MS },
+            gate: gateFor(platform, deadline), noRetries: tryOnce, requestTimeoutMs: REQUEST_TIMEOUT_MS, hostRequests: limit },
           rows: term => sharedRows(entry, term, () => provider.search(term)) });
         const result = await (routes ? withProviderRouteExecution(routes.execute, run) : run());
         return finish(result);
@@ -520,9 +525,18 @@ export function createCatalogLookup({
     });
   }
 
-  // Stored answer for one book, or null. The book page reads this first.
+  // Stored answer for one book, or null. Always-Hybrid: checks the Neon
+  // `popular_holdings` catalog DB first (ISBN + work ID + title key, returning
+  // `found` with up to 10 ranked rows, never `not_found`), then falls through
+  // to the 30-day `holdings_answers` cache.
   async function storedFor({ library: entry, book = {}, editionScope = 'work' }) {
     const libraryId = entry?.id || entry?.slug;
+    if (popularHoldings && libraryId && storesAvailability(libraryId, policyFor)) {
+      try {
+        const hit = await popularHoldings.searchBookHoldings(libraryId, book, { editionScope });
+        if (hit && hit.outcome === 'found') return hit;
+      } catch { /* Fail open: fall through to holdings_answers / live check. */ }
+    }
     // An exact-edition lookup is answered only by that edition (or this
     // library's own record), never by a work-level answer from another ISBN.
     const identities = identitiesFor(libraryId, book).filter(id => editionScope !== 'exact' || id.kind !== 'ol_work');
@@ -602,7 +616,7 @@ export function createCatalogLookup({
     });
     try {
       const work = withCatalogOperation({ maxRequests: platform.results.maxRequests, signal: controller.signal, robots: robotsCheck,
-        minIntervalMs: platform.minIntervalMs, gate: gateFor(platform, deadline) }, operation => routes
+        minIntervalMs: platform.minIntervalMs, gate: gateFor(platform, deadline), hostRequests: platform.hostConcurrency }, operation => routes
         ? withProviderRouteExecution(routes.execute, () => task(operation, controller.signal)) : task(operation, controller.signal));
       work.catch(() => {});
       return await Promise.race([work, expired]);
@@ -633,13 +647,28 @@ export function createCatalogLookup({
     };
     const doneItem = () => ({ done: true, notAttempted: [...pending.keys()].filter(key => !failed.has(key)), unmatched, failed: [...failed] });
 
-    // Stored answers first, in one read for every book: each book with an
+    // Always-Hybrid: check `popular_holdings` in one batched SQL query first
+    // (returns `found` hits with ranked rows only; misses fall through to
+    // `holdings_answers` and then the live OPAC search).
+    if (popularHoldings && pending.size && storesAvailability(libraryId, policyFor)) {
+      try {
+        const dbHits = await popularHoldings.searchHoldingsBatch(libraryId, [...pending.values()]);
+        for (const [bookKey, hit] of dbHits) {
+          if (!pending.has(bookKey) || hit?.outcome !== 'found') continue;
+          pending.delete(bookKey);
+          yield { bookKey, ...hit, source: 'stored' };
+        }
+      } catch { /* Fail open: fall through to holdings_answers / live check. */ }
+    }
+
+    // Stored answers next, in one read for remaining books: each book with an
     // unexpired answer is done.
+    const remaining = [...pending.values()];
     const identityKey = id => `${id.kind}\u0000${id.value}`;
-    const identitiesOf = new Map(list.map(book => [book.bookKey, identitiesFor(libraryId, book)]));
+    const identitiesOf = new Map(remaining.map(book => [book.bookKey, identitiesFor(libraryId, book)]));
     const allIdentities = [...new Map([...identitiesOf.values()].flat().map(id => [identityKey(id), id])).values()];
     const storedRows = allIdentities.length ? await recorder.readAnswers(libraryId, allIdentities) : [];
-    for (const book of list) {
+    for (const book of remaining) {
       const own = new Set(identitiesOf.get(book.bookKey).map(identityKey));
       const stored = storedAnswer(storedRows.filter(row => own.has(identityKey(row))), askedIdentity(libraryId, book, 'work'));
       if (!stored) continue;
@@ -857,15 +886,16 @@ export function createCatalogLookup({
     const deadline = now() + bookDeadlineMs(policyEntry, platform);
     const routes = routed ? routeSession({ entry, deadline, signal, health: false }) : null;
     const tryOnce = !routed && guard.circuitOpen(host);
-    if (!routed) yieldForReader(paced, tryOnce ? 1 : platform.hostConcurrency);
-    const release = routed ? () => {} : await guard.acquire(paced, tryOnce ? 1 : platform.hostConcurrency, { deadlineAt: deadline, signal });
+    const limit = tryOnce ? 1 : platform.hostConcurrency;
+    if (!routed) yieldForReader(paced, limit);
+    const release = routed ? () => {} : await guard.acquire(paced, limit, { deadlineAt: deadline, signal });
     const controller = new AbortController();
     const forwardAbort = () => controller.abort();
     signal?.addEventListener?.('abort', forwardAbort, { once: true });
     try {
       if (signal?.aborted) throw coded('Catalog check was cancelled', 'CATALOG_ABORTED');
       const work = withCatalogOperation({ maxRequests: Infinity, signal: controller.signal, robots: robotsCheck,
-        minIntervalMs: platform.minIntervalMs || 0, gate: gateFor(platform, deadline), noRetries: tryOnce, requestTimeoutMs: REQUEST_TIMEOUT_MS, deadlineAt: deadline }, () => routes
+        minIntervalMs: platform.minIntervalMs || 0, gate: gateFor(platform, deadline), noRetries: tryOnce, requestTimeoutMs: REQUEST_TIMEOUT_MS, deadlineAt: deadline, hostRequests: limit }, () => routes
         ? withProviderRouteExecution(routes.execute, read) : read());
       return await settleBy(work, deadline, signal, now);
     } finally {

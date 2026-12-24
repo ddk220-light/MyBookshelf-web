@@ -57,3 +57,71 @@ test('near me gives each library with its own point a distance, nearest first; u
     .search({ lat: 37.7505, lon: -122.4185 });
   assert.deepEqual([reviewed.libraries[0].distanceKm, reviewed.libraries[0].distanceApproximate], [0, false]);
 });
+
+test('fuzzy fallback recovers real-user library typos without matching unrelated gibberish', () => {
+  const service = createDiscoveryService();
+  // Real December typos from usage_events against the live listed directory:
+  const anna = service.search({ query: 'anna centrary library' });
+  assert.ok(anna.libraries.some(l => l.id === 'koha:anna-centenary-library'), 'anna centrary library');
+  const maitland = service.search({ query: 'maitland peblic' });
+  assert.ok(maitland.libraries.some(l => /maitland/i.test(l.name)), 'maitland peblic');
+  const saurashtra = service.search({ query: 'saurasthra' });
+  assert.ok(saurashtra.libraries.some(l => /saurashtra/i.test(l.name)), 'saurasthra');
+  // Concatenated two-word typo ("moderdoon library" -> "Modern Doon Library"):
+  const custom = createDiscoveryService({ entries: () => [row('doon', { name: 'Modern Doon Library', region: 'Uttarakhand', city: 'Dehradun' })] });
+  assert.deepEqual(custom.search({ query: 'moderdoon library' }).libraries.map(l => l.id), ['koha:doon']);
+  // Truly missing / nonsense queries still return 0 results:
+  assert.equal(service.search({ query: 'asiatic society' }).total, 0);
+  assert.equal(service.search({ query: 'qzxvbn wrrtplk' }).total, 0);
+});
+
+test('Indian PIN code and town prefix fall back to india-places.json area search', () => {
+  const service = createDiscoveryService();
+  const pin = service.search({ query: '600063' });
+  assert.ok(pin.total > 0, '600063 PIN returns nearby libraries');
+  assert.equal(pin.area?.postcode, '600063');
+  const town = service.search({ query: 'aruppu' });
+  assert.ok(town.total > 0, 'aruppu resolves to Aruppukkottai area');
+  assert.match(town.area?.name || '', /aruppukkottai/i);
+});
+
+test('50-mile linked-first priority ranks linked nearby ahead of closer unlinked, and surfaces unlinked when no linked library is within 50 miles', async () => {
+  const { stage3LibrarySizeAdjustment } = await import('../services/libraryIndex.js');
+  assert.equal(stage3LibrarySizeAdjustment({}, 10), 0);
+
+  const us = (id, extra) => ({
+    id, name: id, country: 'US', region: 'TestState', catalogUrl: 'https://catalog.example.test/',
+    nearbyEligible: true, addressScope: 'library', ...extra,
+  });
+  // Synthetic fixture: `unlinked-close` is 1 km away, `linked-within-50` is 30 km away, `linked-beyond-50` is 120 km away.
+  const entries = [
+    us('catalog:unlinked-close', { platform: 'catalog', lat: 40.005, lon: -74.0 }),
+    us('bc:linked-within-50', { platform: 'bc', lat: 40.27, lon: -74.0 }),
+    us('bc:linked-beyond-50', { platform: 'bc', lat: 41.08, lon: -74.0 }),
+  ];
+  const service = createDiscoveryService({ entries: () => entries });
+  const near = service.search({ lat: 40.0, lon: -74.0, radiusKm: 150 });
+  // Linked within 50mi (30km) comes FIRST, then unlinked close (0.6km), then linked beyond 50mi (120km) by distance!
+  assert.deepEqual(near.libraries.map(l => l.id), ['bc:linked-within-50', 'catalog:unlinked-close', 'bc:linked-beyond-50']);
+
+  // When NO linked library is within 50mi, unlinked close library shows at #1!
+  const noLinkedNearby = createDiscoveryService({ entries: () => [entries[0], entries[2]] });
+  const farOnly = noLinkedNearby.search({ lat: 40.0, lon: -74.0, radiusKm: 150 });
+  assert.deepEqual(farOnly.libraries.map(l => l.id), ['catalog:unlinked-close', 'bc:linked-beyond-50']);
+});
+
+test('comprehensive finder recovers US ZIPs, acronyms, landmarks, aliases, and mid-typing typos', () => {
+  const service = createDiscoveryService();
+  assert.equal(service.search({ query: 'NYPL' }).libraries[0].id, 'vega:_itw_nypl');
+  assert.equal(service.search({ query: 'NYPL' }).libraries[0].capabilities.publicAvailability, false);
+  assert.equal(service.search({ query: 'Gandhi Smriti Library, LBSNAA' }).libraries[0].id, 'koha:lbsnaa-gandhi-smriti');
+  assert.equal(service.search({ query: 'Gandhi Smriti Library, LBSNAA' }).libraries[0].capabilities.publicAvailability, false);
+  assert.equal(service.search({ query: 'IITB' }).libraries[0].id, 'indcat:indcat-iitb-400076');
+  assert.equal(service.search({ query: 'maitland peb' }).libraries[0].id, 'tlc:maitland');
+  assert.equal(service.search({ query: 'gujarati vidhyao' }).libraries[0].id, 'indcat:indcat-gjvl-380014');
+  assert.ok(service.search({ query: '07936' }).total >= 10, 'US ZIP 07936');
+  assert.ok(service.search({ query: '90245' }).total >= 10, 'US ZIP 90245');
+  assert.ok(service.search({ query: 'bryant park' }).total >= 10, 'Bryant Park landmark');
+  assert.ok(service.search({ query: 'Bombay' }).total >= 10, 'Old city name Bombay -> Mumbai');
+  assert.ok(service.search({ query: 'Madras' }).total >= 10, 'Old city name Madras -> Chennai');
+});

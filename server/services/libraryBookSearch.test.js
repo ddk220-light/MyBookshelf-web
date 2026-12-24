@@ -333,3 +333,23 @@ test('the search can go through a caller\'s rows function (the shared rows cache
   const result = await searchLibraryBook(provider, { title: 'Malgudi Days' }, { rows: async term => { terms.push(term); return [{ title: 'Malgudi Days' }]; } });
   assert.deepEqual([terms, result.outcome], [['Malgudi Days'], 'in_catalog']);
 });
+
+test('apostrophes fold inside words so catalogs omitting apostrophes still match titles and authors', () => {
+  assert.equal(titleMatches('Harry Potter and the Philosophers Stone', 'Harry Potter and the Philosopher\'s Stone'), true);
+  assert.equal(titleMatches('Gullivers Travels', 'Gulliver’s Travels'), true);
+  assert.equal(titleMatches('Charlottes Web', 'Charlotte\'s Web'), true);
+  assert.equal(titleMatches('Cant Hurt Me', 'Can\'t Hurt Me'), true);
+  assert.equal(titleMatches('The Handmaids Tale', 'The Handmaid\'s Tale'), true);
+  assert.equal(carriesAuthor({ authors: ['OBrien, Tim'] }, ['Tim O\'Brien']), true);
+  assert.equal(carriesAuthor({ authors: ['D\'Souza, Dinesh'] }, ['Dinesh DSouza']), true);
+});
+
+test('carriesAuthor handles Indian trailing/parenthetical initials, secondary translator credits, and Romanization variants', () => {
+  assert.equal(carriesAuthor({ authors: ['Abdul Kalam (APJ)'] }, ['A.P.J. Abdul Kalam with Arun Tiwari.']), true);
+  assert.equal(carriesAuthor({ authors: ['Tiwari, Arun'] }, ['A.P.J. Abdul Kalam with Arun Tiwari.']), true);
+  assert.equal(carriesAuthor({ authors: ['Narayan R. K.'] }, ['R. K. Narayan']), true);
+  assert.equal(carriesAuthor({ authors: ['Gandhi, M. K.'] }, ['M.K. Gandhi ; translated from the original in Gujarati by Mahadev Desai.']), true);
+  assert.equal(carriesAuthor({ authors: ['Desai, Mahadev'] }, ['M.K. Gandhi ; translated from the original in Gujarati by Mahadev Desai.']), false);
+  assert.equal(carriesAuthor({ authors: ['Laxmikanth, M.'] }, ['M. Laxmikant']), true);
+  assert.equal(carriesAuthor({ authors: ['Agarwal, R. S.'] }, ['R. S. Aggarwal']), true);
+});

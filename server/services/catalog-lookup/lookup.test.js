@@ -1000,6 +1000,23 @@ test('the log line names the term that found the book (foundBy) and how many row
   assert.ok(!/Wings|Kalam|9788173|OL1037811W/.test(JSON.stringify([viaIsbn, viaTitle])));
 });
 
+test('a failed work search writes the adapter\'s own cause beside its code (CODE:CAUSE) in the log line and the health record, never in the answer', async () => {
+  const library = { id: 'polaris:cause', platform: 'polaris', catalogUrl: 'https://p.example' };
+  const book = { bookKey: 'v1:isbn:9788173711466', isbn13: '9788173711466', workId: 'OL1037811W', title: 'Wings of Fire', authors: ['A. P. J. Abdul Kalam'] };
+  const lines = [], recorded = [], pending = [];
+  const health = { recordOutcome: async outcome => { recorded.push(outcome); }, libraryHealth: async () => null };
+  const recorder = createLookupRecorder({ answers: createMemoryAnswerStore(), health, defer: task => pending.push(task()), log: line => lines.push(line) });
+  const failure = Object.assign(new Error('unreadable'), { code: 'CATALOG_UNRECOGNIZED', cause: { code: 'POLARIS_SESSION_CHANGED' } });
+  const lookup = createCatalogLookup({ providerFor: () => ({ search: async () => { throw failure; } }), recorder, platforms: UNPACED, env: { CATALOG_LOOKUP_V2: 'all' } });
+  const answer = await lookup.lookupBook({ library, book, storedChecked: true });
+  await Promise.all(pending);
+  assert.deepEqual([answer.outcome, answer.reason], ['couldnt_check', 'unrecognized']);
+  assert.ok(!/POLARIS|SESSION/.test(JSON.stringify(answer)), 'the cause never reaches the reader');
+  assert.equal(lines.at(-1).errorCode, 'CATALOG_UNRECOGNIZED:POLARIS_SESSION_CHANGED');
+  assert.equal(recorded.length, 1);
+  assert.deepEqual([recorded[0].ok, recorded[0].reason, recorded[0].errorCode], [false, 'unrecognized', 'CATALOG_UNRECOGNIZED:POLARIS_SESSION_CHANGED']);
+});
+
 test('a US library\'s /availability check always goes through the lookup layer (robots.txt and the host pacing), whatever CATALOG_LOOKUP_V2 says', async () => {
   const usEntry = { id: 'evergreen:athens-regional-ga', platform: 'evergreen', country: 'US', baseUrl: 'https://gapines.org', evergreenOrgId: 6, evergreenSite: 'ARL' };
   const usLibrary = { ...publicLibrary, id: usEntry.id };

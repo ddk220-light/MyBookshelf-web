@@ -106,7 +106,7 @@ export function createDeletionLedger(
             !Number.isFinite(Date.parse(job.expiresAt)) ||
             !Number.isFinite(Date.parse(job.createdAt)) ||
             Date.parse(job.expiresAt) >
-              Date.parse(job.createdAt) + 30 * 86400000
+              Date.parse(job.createdAt) + 35 * 86400000
           )
             throw Error("Invalid cleanup ledger.");
           if (new Date(job.expiresAt) <= new Date())

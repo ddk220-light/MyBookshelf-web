@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url":"https://mybookshelf.cloud/"}
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -7,7 +8,7 @@ import { ONE_SHELF_STORAGE_KEY } from '../../oneShelfState';
 import { READER_PREFERENCES_KEY } from '../../readerState';
 import { SEED_SUGGESTIONS, US_SEED_SUGGESTIONS } from '../../suggestions/seed';
 import { forgetSuggestionVisit, SUGGESTION_HOLD_MS } from '../../suggestions/useShelfSuggestions';
-import { shouldInviteAccount } from '../shelf/AccountInvite';
+import { forgetInviteCount, shouldInviteAccount } from '../shelf/AccountInvite';
 import { forgetSuggestionMotion } from '../shelf/useSuggestionMotion';
 
 const LIBRARY = { id: 'koha:anna', name: 'Anna Centenary Library', city: 'Chennai', region: null, country: 'IN', health: 'operational',
@@ -157,8 +158,12 @@ describe('one-shelf home', () => {
   it('invites a guest after the first saved book; Not now hides it for good', async () => {
     stubApi();
     seed({ saved: [book(1)] });
+    forgetInviteCount();
+    const sent: unknown[][] = [];
+    window.gtag = (...command) => { sent.push(command); };
     const view = renderHome();
     expect(await screen.findByRole('heading', { name: 'Take your reading shelf with you' })).toBeInTheDocument();
+    expect(sent).toEqual([['event', 'account_invite', { step: 'shown', event_source: 'home', ui_language: 'en' }]]);
     expect(screen.getByRole('link', { name: 'Create a free account' })).toHaveAttribute('href', '/app/account/sign-up');
     // One book: no view switch; the count says it is the reader's only book (SuggestShelf board).
     expect(screen.queryByRole('button', { name: 'List view' })).not.toBeInTheDocument();
@@ -166,6 +171,8 @@ describe('one-shelf home', () => {
     fireEvent.click(within(screen.getByRole('region', { name: 'Take your reading shelf with you' })).getByRole('button', { name: 'Not now' }));
     expect(screen.queryByRole('heading', { name: 'Take your reading shelf with you' })).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(ONE_SHELF_STORAGE_KEY)!).accountInviteDismissed).toBe(true);
+    expect(sent.slice(1)).toEqual([['event', 'account_invite', { step: 'dismissed', event_source: 'home', ui_language: 'en' }]]);
+    delete window.gtag;
     view.unmount();
     renderHome();
     expect(await screen.findByRole('heading', { name: 'My reading shelf' })).toBeInTheDocument();
@@ -215,9 +222,8 @@ describe('one-shelf home', () => {
     expect(within(panel).getByRole('link', { name: 'Log in' })).toHaveAttribute('href', '/app/account/sign-in');
     expect(await within(panel).findByText('Anna Centenary Library')).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: 'Change library' })).toHaveAttribute('aria-haspopup', 'dialog');
-    expect(within(panel).getByRole('button', { name: 'Daylight' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(within(panel).getByRole('button', { name: 'Ink' }));
-    expect(document.documentElement.dataset.readingLight).toBe('ink');
+    expect(within(panel).queryByRole('group', { name: 'Reading light' })).not.toBeInTheDocument();
+    expect(document.documentElement.dataset.readingLight).toBe('daylight');
     for (const name of ['Report a problem', 'Privacy', 'Terms', 'About MyBookshelf']) expect(within(panel).getByRole('link', { name })).toBeInTheDocument();
     fireEvent(panel, new Event('cancel', { cancelable: true }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument());

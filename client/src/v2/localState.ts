@@ -1,6 +1,8 @@
 import { browserStorage, type StorageLike } from './browserStorage';
 import { APPEARANCE_STORAGE_KEY, READING_LIGHT_STORAGE_KEY } from './readingLight';
 import { clearReaderState } from './readerState';
+import { LANGUAGE_STORAGE_KEY } from './i18n';
+import { clearReviewStorage } from './reviews/reviewStorage';
 import type { PublicBook, RecentBook, RecentSource } from './types';
 import type { ContentItem, SavedContent } from './contentTypes';
 
@@ -130,12 +132,14 @@ export function writeAnonymousWebState(state: AnonymousWebState, storage: Storag
 
 export function clearAnonymousWebState(storage: StorageLike | null = browserStorage()): void {
   clearReaderState();
+  clearReviewStorage(storage);
   if (!storage) return;
   try {
     storage.removeItem(ANONYMOUS_WEB_STORAGE_KEY);
     storage.removeItem(READING_LIGHT_STORAGE_KEY);
     storage.removeItem(APPEARANCE_STORAGE_KEY);
     storage.removeItem(DOG_ANIMATION_STORAGE_KEY);
+    storage.removeItem(LANGUAGE_STORAGE_KEY);
   } catch { /* storage unavailable — nothing to clear */ }
 }
 

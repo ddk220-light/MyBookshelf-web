@@ -110,8 +110,29 @@ function robotsError() {
   return Object.assign(new Error('The catalog’s robots rules do not allow this request'), { code: 'CATALOG_PROVIDER_BLOCKED', robots: true });
 }
 
+/**
+ * The deepest code in a failed request's chain of causes: fetch reports
+ * "fetch failed" and keeps the network's own code (ECONNREFUSED, ENOTFOUND,
+ * UND_ERR_CONNECT_TIMEOUT...) in its cause, sometimes two deep or in the
+ * first of an AggregateError's errors. For the failure log only; null when
+ * the chain names none.
+ */
+export function networkCode(error) {
+  let found = null;
+  for (let at = error, depth = 0; at && depth < 6; depth += 1) {
+    if (typeof at.code === 'string' && /^[A-Za-z0-9_.-]{1,40}$/.test(at.code)) found = at.code;
+    at = at.cause || (Array.isArray(at.errors) ? at.errors[0] : null);
+  }
+  return found;
+}
+
 export function catalogOperation() {
   return operations.getStore() || null;
+}
+
+export function operationDeadline(defaultMs = DEFAULT_TIMEOUT_MS) {
+  const deadline = operations.getStore()?.deadlineAt;
+  return Number.isFinite(deadline) ? deadline : Date.now() + defaultMs;
 }
 
 function budgetError() {
@@ -128,7 +149,21 @@ function countRequest(operation) {
   for (let scope = operation; scope; scope = scope.parent) scope.requests += 1;
 }
 
-const sleep = ms => new Promise(resolve => { setTimeout(resolve, ms); });
+export function abortableSleep(ms, signal = operations.getStore()?.signal) {
+  if (!(ms > 0)) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(abortedError());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortedError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
+}
 
 async function paceRequest(operation, host, minIntervalMs, deadlineAt) {
   if (!operation || !(minIntervalMs > 0)) return;
@@ -136,9 +171,10 @@ async function paceRequest(operation, host, minIntervalMs, deadlineAt) {
   if (last == null) return;
   const wait = last + minIntervalMs - Date.now();
   if (wait <= 0) return;
-  // Waiting past the caller's deadline would only produce a late failure.
-  if (deadlineAt != null && Date.now() + wait >= deadlineAt) throw deadlineError();
-  await sleep(wait);
+  // Waiting past the caller's or operation's deadline would only produce a late failure.
+  const effectiveDeadline = [deadlineAt, operation.deadlineAt].filter(Number.isFinite).reduce((a, b) => Math.min(a, b), Infinity);
+  if (Number.isFinite(effectiveDeadline) && Date.now() + wait >= effectiveDeadline) throw deadlineError();
+  await abortableSleep(wait, operation.signal);
 }
 const queueDepth = new Map();
 const cache = new Map();
@@ -347,6 +383,13 @@ function retryableError(error) {
   return !/response body too large|unsupported URL protocol/i.test(error?.message || '');
 }
 
+const RETRY_BASE_MS = 300;
+
+function retryBackoffMs(attempt) {
+  // Jittered backoff around 300 ms (attempt 0: 150-450 ms, attempt 1: 300-900 ms).
+  return Math.round(RETRY_BASE_MS * (attempt + 1) * (0.5 + Math.random()));
+}
+
 // Retry only idempotent upstream reads by default. The original deadline is
 // shared by every attempt, so retries cannot turn into an unbounded wait.
 export async function request(url, options = {}) {
@@ -356,9 +399,11 @@ export async function request(url, options = {}) {
     ? Math.max(0, Math.min(configuredRetries, 2))
     : (method === 'GET' ? 1 : 0);
   const { retries: _ignoredRetries, ...withoutRetries } = options;
+  const opDeadline = operations.getStore()?.deadlineAt;
+  const baseDeadline = withoutRetries.deadlineAt ?? (Number.isFinite(opDeadline) ? opDeadline : Date.now() + (withoutRetries.timeoutMs ?? DEFAULT_TIMEOUT_MS));
   const requestOptions = {
     ...withoutRetries,
-    deadlineAt: withoutRetries.deadlineAt ?? Date.now() + (withoutRetries.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    deadlineAt: Number.isFinite(opDeadline) ? Math.min(baseDeadline, opDeadline) : baseDeadline,
   };
   let attempt = 0;
   const signal = operations.getStore()?.signal;
@@ -366,8 +411,14 @@ export async function request(url, options = {}) {
     try {
       const response = await requestOnce(url, requestOptions);
       if (response.ok || response.status < 500 || attempt >= retries || signal?.aborted) return response;
+      const delay = retryBackoffMs(attempt);
+      if (Date.now() + delay >= requestOptions.deadlineAt) return response;
+      await abortableSleep(delay, signal);
     } catch (error) {
       if (attempt >= retries || !retryableError(error) || signal?.aborted) throw error;
+      const delay = retryBackoffMs(attempt);
+      if (Date.now() + delay >= requestOptions.deadlineAt) throw error;
+      await abortableSleep(delay, signal);
     }
     attempt += 1;
   }
@@ -385,6 +436,8 @@ async function requestOnce(url, options = {}) {
     minIntervalMs,
     catalogConnection = true,
     hostConcurrency,
+    beforeSend,
+    onResponse,
     ...fetchOptions
   } = options;
   if (cacheKey) {
@@ -421,6 +474,7 @@ async function requestOnce(url, options = {}) {
     }
     // A cancelled lookup must not reach the catalog after waiting in the queue.
     if (operation?.signal?.aborted) throw abortedError();
+    if (typeof beforeSend === 'function') beforeSend();
     const requestTimeout = Math.min(remaining(deadlineAt, timeoutMs), operation?.requestTimeoutMs ?? Infinity);
     if (requestTimeout === 0) throw deadlineError();
     const headers = { 'User-Agent': USER_AGENT, ...(fetchOptions.headers || {}) };
@@ -449,6 +503,7 @@ async function requestOnce(url, options = {}) {
       }
       if (Buffer.byteLength(text || '') > maxResponseBytes) throw new Error('response body too large');
       const value = { ok: response.ok, status: response.status, headers: response.headers, url: response.url || url, text };
+      if (typeof onResponse === 'function') onResponse(value);
       if (cacheKey && response.ok) setCachedValue(cacheKey, value, cacheTtlMs);
       return value;
     } finally {

@@ -31,8 +31,8 @@ describe('shelf suggestions: which five', () => {
     expect(keys(pickSuggestions([books], []))).toEqual(keys([books[0], books[2], books[4], books[6], books[7]]));
     expect(authorKey('A. P. J. Abdul Kalam')).toBe(authorKey('a.p.j. abdul  kalam'));
     // An earlier source's author also rules out the seed list's book by them.
-    const kalam = suggestion(9, 'A.P.J. Abdul Kalam');
-    expect(keys(pickSuggestions(withSeed([kalam]), []))).not.toContain(SEED_SUGGESTIONS[0].bookKey);
+    const sameAuthor = suggestion(9, SEED_SUGGESTIONS[0].authors[0].toLowerCase());
+    expect(keys(pickSuggestions(withSeed([sameAuthor]), []))).not.toContain(SEED_SUGGESTIONS[0].bookKey);
   });
 
   it('never a saved book: same book key, same ISBN-13, or the same Open Library work (another edition)', () => {
@@ -103,9 +103,9 @@ describe('shelf suggestions: which five', () => {
 
     it('another first author or another main title is still suggested', () => {
       const byTiwari = [saved(edition.bookKey, { title: edition.title, authors: ['Arun Tiwari', 'A. P. J. Abdul Kalam'] })];
-      expect(keys(pickSuggestions(withSeed(), byTiwari))).toContain(seedWings.bookKey);
+      expect(keys(pickSuggestions([[seedWings]], byTiwari))).toContain(seedWings.bookKey);
       const ignited = [saved('v1:isbn:9780670049288', { title: 'Ignited Minds: Unleashing the Power Within India', authors: ['A. P. J. Abdul Kalam'] })];
-      expect(keys(pickSuggestions(withSeed(), ignited))).toContain(seedWings.bookKey);
+      expect(keys(pickSuggestions([[seedWings]], ignited))).toContain(seedWings.bookKey);
     });
   });
 

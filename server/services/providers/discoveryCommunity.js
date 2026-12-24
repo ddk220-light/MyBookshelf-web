@@ -1,4 +1,5 @@
 import { attributes, catalogError, firstIsbn, quoteFreeQuery, text, uninvertedTitle, withoutLeadingArticle } from './catalogMarkup.js';
+import { operationDeadline } from './http.js';
 import { isbnMatches } from './contract.js';
 import { validateAndNormalize } from '../isbn.js';
 import { CommunitySession, hiddenFields, jsonResponse } from './communitySession.js';
@@ -59,7 +60,18 @@ export function parseSurat(data, library) {
 }
 async function suratSearch(library, query, session, by) {
   const response = await session.read(`/LMS/Home/GetSearchData?${suratParams(library, query, by)}`);
-  return parseSurat(jsonResponse(response), library);
+  const primary = parseSurat(jsonResponse(response), library);
+  if (primary.length || by) return primary;
+  // Surat's SQL LIKE search misses hyphenated/apostrophe titles when cataloged
+  // with spaces or without apostrophes ("Slaughterhouse Five", "Philosophers Stone").
+  const folded = String(query || '')
+    .replace(/(?<=[\p{L}\p{M}])['\u2018\u2019\u02bc](?=[\p{L}\p{M}])/gu, '')
+    .replace(/(?<=[\p{L}\p{N}])-(?=[\p{L}\p{N}])/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!folded || folded === query) return primary;
+  const retry = await session.read(`/LMS/Home/GetSearchData?${suratParams(library, folded, by)}`);
+  return parseSurat(jsonResponse(retry), library);
 }
 
 export function parseSanthom(data, library, query) {
@@ -324,7 +336,7 @@ async function sindhiSearch(library, query, session) {
 // Title searches that match anywhere in the title (checked 19 Nov 2026);
 // a leading article is left out so "Discovery of India, The" is found too.
 const TITLE_CONTAINS = new Set(['surat', 'santhom', 'shodhak', 'rmc', 'rmrl', 'pmb', 'sindhi']);
-async function search(library, input, deadlineAt = Date.now() + 45_000) {
+async function search(library, input, deadlineAt = operationDeadline(45_000)) {
   const c = config(library), bounded = boundedQuery(input);
   const query = TITLE_CONTAINS.has(c.family) ? withoutLeadingArticle(bounded) : bounded;
   const session = new CommunitySession(FAMILIES[c.family], deadlineAt);
@@ -358,14 +370,15 @@ const ANY_FIELD_FAMILIES = new Set(['pmb']);
 export function anyFieldSearch(library) { return ANY_FIELD_FAMILIES.has(library?.communityCatalog?.family); }
 export async function librarySearch(library, term) {
   const c = config(library);
+  const deadlineAt = operationDeadline(45_000);
   if (c.family === 'santhom') {
     const bounded = withoutLeadingArticle(boundedQuery(term));
-    return santhomSearch(library, bounded, new CommunitySession(FAMILIES.santhom, Date.now() + 45_000), false);
+    return santhomSearch(library, bounded, new CommunitySession(FAMILIES.santhom, deadlineAt), false);
   }
-  if (c.family === 'pmb') return (await search(library, term)).map(row => ({ ...row,
+  if (c.family === 'pmb') return (await search(library, term, deadlineAt)).map(row => ({ ...row,
     catalogUrl: `${FAMILIES.pmb}/index.php?lvl=notice_display&id=${row.recordId}&opac_view=${c.scope}`, catalogLinkKind: 'record' }));
-  if (c.family !== 'sindhi') return search(library, term);
-  const session = new CommunitySession(FAMILIES.sindhi, Date.now() + 45_000);
+  if (c.family !== 'sindhi') return search(library, term, deadlineAt);
+  const session = new CommunitySession(FAMILIES.sindhi, deadlineAt);
   const response = await session.read(`/books?${new URLSearchParams({ q: withoutLeadingArticle(boundedQuery(term)), field: 'title' })}`);
   const rows = new Map();
   for (const m of response.text.matchAll(/<button\b([^>]*)>/gi)) {
@@ -379,7 +392,7 @@ export async function librarySearch(library, term) {
 }
 
 export async function resolveCatalogRecord(library, id) {
-  const c = config(library), deadlineAt = Date.now() + 45_000;
+  const c = config(library), deadlineAt = operationDeadline(45_000);
   if (c.family === 'pmb') return resolvePmb(library, id, deadlineAt);
   const session = new CommunitySession(FAMILIES[c.family], deadlineAt);
   if (c.family === 'sindhi') return sindhiResolve(library, id, session);
@@ -399,7 +412,7 @@ export async function resolveCatalogRecord(library, id) {
 }
 
 export async function checkAvailability(library, isbn, title, author) {
-  const c = config(library), normalizedIsbn = validateAndNormalize(isbn), deadlineAt = Date.now() + 45_000;
+  const c = config(library), normalizedIsbn = validateAndNormalize(isbn), deadlineAt = operationDeadline(45_000);
   // No exact-search absence claim is made for a title/keyword-only catalog.
   const usableTitle = title && !/^ISBN\s+\d+$/i.test(title) ? title : null;
   if (!usableTitle) {

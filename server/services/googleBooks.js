@@ -1,11 +1,30 @@
 import fetch from 'node-fetch';
+import { ISO3_TO_ISO1, normalizeLanguageCode } from './bookQuery.js';
 
 const GOOGLE_BOOKS_ORIGIN = 'https://www.googleapis.com/books/v1/volumes';
 const GOOGLE_TIMEOUT_MS = 8_000;
 const MAX_METADATA_BYTES = 2 * 1024 * 1024;
+const COOL_OFF_DEFAULT_MS = 60_000;
+const COOL_OFF_MAX_MS = 300_000;
+let coolOffUntil = 0;
+
+export function resetGoogleBooksCoolOff() {
+  coolOffUntil = 0;
+}
+
+function retryAfterMs(response) {
+  const raw = response.headers.get('retry-after');
+  if (!raw) return COOL_OFF_DEFAULT_MS;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.min(COOL_OFF_MAX_MS, Math.max(5_000, seconds * 1000));
+  const at = Date.parse(raw);
+  if (Number.isFinite(at) && at > Date.now()) return Math.min(COOL_OFF_MAX_MS, Math.max(5_000, at - Date.now()));
+  return COOL_OFF_DEFAULT_MS;
+}
 
 function assertSuccessful(response) {
   if (response.ok) return;
+  if (response.status === 429) coolOffUntil = Date.now() + retryAfterMs(response);
   const error = new Error(`Google Books request failed (${response.status})`);
   error.code = 'BOOK_METADATA_UNAVAILABLE';
   error.upstream = 'google_books';
@@ -14,6 +33,13 @@ function assertSuccessful(response) {
 }
 
 async function googleJson(url, { allowNotFound = false } = {}) {
+  if (Date.now() < coolOffUntil) {
+    const error = new Error('Google Books rate limit cool-off active');
+    error.code = 'BOOK_METADATA_UNAVAILABLE';
+    error.upstream = 'google_books';
+    error.status = 429;
+    throw error;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GOOGLE_TIMEOUT_MS);
   try {
@@ -41,11 +67,23 @@ async function googleJson(url, { allowNotFound = false } = {}) {
   }
 }
 
-function bookFromVolume(item) {
+export function bookFromVolume(item) {
   const info = item?.volumeInfo || {};
+  const rawTitle = typeof info.title === 'string' ? info.title.trim() : '';
+  const rawSubtitle = typeof info.subtitle === 'string' ? info.subtitle.trim() : '';
+  const title = rawSubtitle && rawTitle && !rawTitle.toLowerCase().includes(rawSubtitle.toLowerCase())
+    ? `${rawTitle}: ${rawSubtitle}`
+    : (rawTitle || undefined);
+  const authors = Array.isArray(info.authors)
+    ? info.authors.filter(a => typeof a === 'string' && a.trim()).map(a => a.trim())
+    : [];
+  const language = normalizeLanguageCode(info.language) || undefined;
   return {
-    title: info.title,
-    author: info.authors?.join(', '),
+    source: 'googlebooks',
+    title,
+    ...(rawSubtitle ? { subtitle: rawSubtitle } : {}),
+    authors,
+    author: authors.join(', '),
     isbn: info.industryIdentifiers?.find((identifier) => identifier.type === 'ISBN_13')?.identifier ||
           info.industryIdentifiers?.find((identifier) => identifier.type === 'ISBN_10')?.identifier,
     cover_image_url: info.imageLinks?.thumbnail?.replace('http:', 'https:') ||
@@ -56,6 +94,7 @@ function bookFromVolume(item) {
     publisher: info.publisher,
     published_date: info.publishedDate,
     categories: info.categories,
+    ...(language ? { language, languages: [language] } : {}),
     average_rating: info.averageRating,
     ratings_count: info.ratingsCount,
     source_id: item?.id,
@@ -103,6 +142,29 @@ export async function searchGoogleBooksMulti({ title, author, max = 5 }) {
 export async function searchGoogleBooksByQuery({ query, max = 40, offset = 0 }) {
   if (!query?.trim()) return [];
   const url = withKey(`${GOOGLE_BOOKS_ORIGIN}?q=${encodeURIComponent(query)}&maxResults=${Math.max(1, Math.min(max, 40))}&startIndex=${offset}`);
+  const data = await googleJson(url);
+  return (data.items || []).map(bookFromVolume);
+}
+
+// Structured query builder for Advanced Search filters and cross-script queries.
+export function buildGoogleBooksStructuredUrl({ query = '', title = '', author = '', subject = '', language = '', isbn = '', max = 40, offset = 0 } = {}) {
+  const parts = [];
+  if (isbn && String(isbn).trim()) parts.push(`isbn:${String(isbn).trim()}`);
+  if (title && String(title).trim()) parts.push(`intitle:${String(title).trim()}`);
+  if (author && String(author).trim()) parts.push(`inauthor:${String(author).trim()}`);
+  if (subject && String(subject).trim()) parts.push(`subject:${String(subject).trim()}`);
+  if (query && String(query).trim()) parts.push(String(query).trim());
+  if (!parts.length && !language) return null;
+  const q = parts.length ? parts.join('+') : 'books';
+  const lang3 = normalizeLanguageCode(language);
+  const lang1 = lang3 ? ISO3_TO_ISO1[lang3] : null;
+  const langParam = lang1 ? `&langRestrict=${encodeURIComponent(lang1)}` : '';
+  return withKey(`${GOOGLE_BOOKS_ORIGIN}?q=${encodeURIComponent(q)}${langParam}&maxResults=${Math.max(1, Math.min(max, 40))}&startIndex=${Math.max(0, offset)}`);
+}
+
+export async function searchGoogleBooksStructured(params = {}) {
+  const url = buildGoogleBooksStructuredUrl(params);
+  if (!url) return [];
   const data = await googleJson(url);
   return (data.items || []).map(bookFromVolume);
 }

@@ -2,7 +2,8 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DEFAULT_CTX, FORMAT_LIMIT, HITS_PER_PAGE, SEARCH_BY, SEARCH_TYPE, librarySearch, parsePolarisResults, polarisSite, readResultsPage, rowsUrl,
-  searchTerm, searchUrl } from './polaris.js';
+  searchTerm, searchUrl, RETRY_ROOM_MS, polarisRetry, clearPolarisCoolOff, POLARIS_COOL_OFF } from './polaris.js';
+import { couldntCheckFor, errorCodeFor } from '../catalog-lookup/outcome.js';
 import { clearHttpCache, USER_AGENT, withCatalogOperation } from './http.js';
 import { robotsAllowed, robotsRules } from './robots.js';
 import { getProvider } from './index.js';
@@ -11,6 +12,11 @@ import { formatKind, formatTier, LAST_TIER } from '../rowFormats.js';
 import { platformFor, hostFor } from '../catalog-lookup/platforms.js';
 import { getAllLibraries, getLibraryById } from '../directory.js';
 import { storesAvailability } from '../../catalog-store/policy.js';
+
+// The pause before a second chain is 1.5 s in the app; the tests do not wait for it.
+assert.equal(polarisRetry.waitMs, 1_500);
+polarisRetry.waitMs = 0;
+afterEach(() => clearPolarisCoolOff());
 
 // Saved Polaris PowerPAC answers (server/test/fixtures/polaris/): research
 // item 4's (23 November 2026; Denver PL 8.0's full chain, and Fairfax County
@@ -30,8 +36,8 @@ const SESSION = ['ASP.NET_SessionId=fixture-session; path=/; secure; HttpOnly; S
 // The Location headers PowerPAC answered (research item 4; the live checks had the same shape).
 const hrefOf = html => html.match(/href="([^"]+)"/)[1].replace(/&amp;/g, '&');
 
-function html(body, { status = 200, location, cookies = [] } = {}) {
-  const headers = new Headers({ 'content-type': 'application/xhtml+xml; charset=utf-8' });
+function html(body, { status = 200, location, cookies = [], headers: more = {} } = {}) {
+  const headers = new Headers({ 'content-type': 'application/xhtml+xml; charset=utf-8', ...more });
   if (location) headers.set('location', location);
   for (const cookie of cookies) headers.append('set-cookie', cookie);
   return new Response(body, { status, headers });
@@ -129,12 +135,16 @@ test('"No titles found" is not found; an ISBN with no hits is not absence; an em
   await coded(librarySearch(fairfax, '9780385547345'), 'CATALOG_QUERY_UNSUPPORTED');
   // Research item 4: the cold process.search started a new session and answered "0 hits". A changed session is couldn't check.
   clearHttpCache();
-  const answers = chain('https://fcplcat.fairfaxcounty.gov', { results: fixture('fairfax-8.1-3-results-shell-0-hits-after-cold-process-search.html') });
-  answers[1] = html(fixture('denver-8.0-2-process-search-302.html'), { status: 302, location: hrefOf(fixture('denver-8.0-2-process-search-302.html')),
-    cookies: ['ASP.NET_SessionId=another-session; path=/; HttpOnly'] });
-  calls = serve(answers);
+  // The chain is tried once more in a new session; a second changed session ends the check.
+  const changed = () => {
+    const answers = chain('https://fcplcat.fairfaxcounty.gov', { results: fixture('fairfax-8.1-3-results-shell-0-hits-after-cold-process-search.html') });
+    answers[1] = html(fixture('denver-8.0-2-process-search-302.html'), { status: 302, location: hrefOf(fixture('denver-8.0-2-process-search-302.html')),
+      cookies: ['ASP.NET_SessionId=another-session; path=/; HttpOnly'] });
+    return answers.slice(0, 2);
+  };
+  calls = serve([...changed(), ...changed()]);
   await coded(librarySearch(fairfax, 'Remarkably Bright Creatures'), 'CATALOG_UNRECOGNIZED');
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 4);
   // No session at all: couldn't check before the search runs.
   clearHttpCache();
   const first = fixture('denver-8.0-1-searchresults-302.html');
@@ -142,17 +152,25 @@ test('"No titles found" is not found; an ISBN with no hits is not absence; an em
   await coded(librarySearch(denver, 'Remarkably Bright Creatures'), 'CATALOG_UNRECOGNIZED');
   // The rows asked for without their results page came back empty (research item 4): couldn't check, never [].
   clearHttpCache();
-  serve(chain('https://fcplcat.fairfaxcounty.gov', { results: fixture('fairfax-live-remarkably-bright-creatures-results.html'), rows: fixture('fairfax-8.1-4-ajaxresults-empty-shell-skipped.html') }));
+  // (Empty rows are asked for once more, from the start of the chain.)
+  const empty = () => chain('https://fcplcat.fairfaxcounty.gov', { results: fixture('fairfax-live-remarkably-bright-creatures-results.html'), rows: fixture('fairfax-8.1-4-ajaxresults-empty-shell-skipped.html') });
+  calls = serve([...empty(), ...empty()]);
   await coded(librarySearch(fairfax, 'Remarkably Bright Creatures'), 'CATALOG_UNRECOGNIZED');
+  assert.equal(calls.length, 8);
   // A results page the app does not recognise, a count with no rows, a redirect where rows belong.
-  for (const [results, rows] of [['<html><body>Welcome</body></html>', undefined],
-    [fixture('denver-8.0-3-results-shell.html'), '<div class="c-results-utility-result-count">1 - 10 of 14</div><div id="searchResultsDIV"></div>'],
-    [fixture('denver-8.0-3-results-shell.html'), html('', { status: 302, location: '/logon.aspx' })]]) {
+  // Only the redirect where rows belong is asked for again (a second chain); the other two end the check at once.
+  for (const [results, rows, requests] of [['<html><body>Welcome</body></html>', undefined, 3],
+    [fixture('denver-8.0-3-results-shell.html'), '<div class="c-results-utility-result-count">1 - 10 of 14</div><div id="searchResultsDIV"></div>', 4],
+    [fixture('denver-8.0-3-results-shell.html'), () => html('', { status: 302, location: '/logon.aspx' }), 8]]) {
     clearHttpCache();
-    const list = chain('https://catalog.denverlibrary.org', { results, rows: typeof rows === 'string' ? rows : undefined });
-    if (rows instanceof Response) list.push(rows);
-    serve(list);
+    const list = () => {
+      const answers = chain('https://catalog.denverlibrary.org', { results, rows: typeof rows === 'string' ? rows : undefined });
+      if (typeof rows === 'function') answers.push(rows());
+      return answers;
+    };
+    calls = serve([...list(), ...list()]);
     await coded(librarySearch(denver, 'Remarkably Bright Creatures'), 'CATALOG_UNRECOGNIZED');
+    assert.equal(calls.length, requests);
   }
   assert.equal(readResultsPage(fixture('denver-8.0-3-results-shell.html')), 'rows');
   assert.equal(readResultsPage(fixture('fairfax-live-isbn-9780385547345-no-hits-results.html')), 'none');
@@ -162,7 +180,6 @@ test('walls, refusals, moves and server errors are "couldn\'t check", at any ste
   const denverChain = () => chain('https://catalog.denverlibrary.org', { results: fixture('denver-8.0-3-results-shell.html'), rows: fixture('denver-8.0-4-ajaxresults-page1-rows.html') });
   const cases = [
     [0, html('denied', { status: 403 }), 'CATALOG_PROVIDER_BLOCKED'],
-    [0, html('slow down', { status: 429 }), 'CATALOG_PROVIDER_BLOCKED'],
     [2, html('<html><title>Just a moment...</title><script src="/cdn-cgi/challenge-platform/x"></script></html>'), 'CATALOG_PROVIDER_BLOCKED'],
     [3, html('<html><script src="https://x/.within.website/x/cmd/anubis/static/js/main.mjs"></script></html>'), 'CATALOG_PROVIDER_BLOCKED'],
     [1, html('', { status: 302, location: 'https://elsewhere.example/search/searchresults.aspx' }), 'CATALOG_UNAVAILABLE'],
@@ -295,4 +312,194 @@ test('a results page that loads its rows is read for them even where it also say
   assert.equal(readResultsPage(marked), 'rows');
   const none = fs.readFileSync(new URL('../../test/fixtures/polaris/denver-live-no-hits-results.html', import.meta.url), 'utf8');
   assert.equal(readResultsPage(none), 'none');
+});
+
+// The step that failed, for the failure log (library_check_events.error_code): CATALOG_UNRECOGNIZED:<step>.
+const failure = async promise => { try { await promise; } catch (error) { return error; } throw new Error('the search did not fail'); };
+const SHELL = () => fixture('denver-8.0-3-results-shell.html');
+const ROWS = () => fixture('denver-8.0-4-ajaxresults-page1-rows.html');
+const DENVER = 'https://catalog.denverlibrary.org';
+// A chain whose second answer starts another session (research item 4).
+function changedSession() {
+  const second = fixture('denver-8.0-2-process-search-302.html');
+  const answers = chain(DENVER, { results: SHELL() });
+  answers[1] = html(second, { status: 302, location: hrefOf(second), cookies: ['ASP.NET_SessionId=another-session; path=/; HttpOnly'] });
+  return answers.slice(0, 2);
+}
+
+test('every unreadable step has its own code for the failure log, and the reader\'s answer is the same', async () => {
+  const first = fixture('denver-8.0-1-searchresults-302.html');
+  const loop = () => html('', { status: 302, location: '/search/searchresults.aspx?again=1' });
+  const cases = [
+    ['POLARIS_NO_SESSION', () => [html(first, { status: 302, location: hrefOf(first) })]],
+    ['POLARIS_SESSION_CHANGED', () => [...changedSession(), ...changedSession()]],
+    ['POLARIS_REDIRECTS', () => [html(first, { status: 302, location: hrefOf(first), cookies: SESSION }), loop(), loop(), loop(), loop()]],
+    ['POLARIS_REDIRECTS', () => [html(first, { status: 302, cookies: SESSION })]],
+    ['POLARIS_RESULTS_SHAPE', () => chain(DENVER, { results: '<html><body>Welcome</body></html>' })],
+    ['POLARIS_ROWS_REDIRECT', () => [...chain(DENVER, { results: SHELL() }), html('', { status: 302, location: '/logon.aspx' }),
+      ...chain(DENVER, { results: SHELL() }), html('', { status: 302, location: '/logon.aspx' })]],
+    ['POLARIS_ROWS_EMPTY', () => [...chain(DENVER, { results: SHELL(), rows: '<div id="searchResultsDIV"></div>' }), ...chain(DENVER, { results: SHELL(), rows: '<div id="searchResultsDIV"></div>' })]],
+    ['POLARIS_COUNT_NO_ROWS', () => chain(DENVER, { results: SHELL(), rows: '<div class="c-results-utility-result-count">1 - 10 of 14</div><div id="searchResultsDIV"></div>' })],
+  ];
+  for (const [step, answers] of cases) {
+    clearHttpCache();
+    serve(answers());
+    const error = await failure(librarySearch(denver, 'Remarkably Bright Creatures'));
+    assert.equal(error.code, 'CATALOG_UNRECOGNIZED', step);
+    assert.equal(error.cause?.code, step);
+    assert.equal(errorCodeFor(error), `CATALOG_UNRECOGNIZED:${step}`);
+    assert.deepEqual({ ...couldntCheckFor(error) }, { outcome: 'couldnt_check', reason: 'unrecognized' }, step);
+  }
+  // The parsers alone, and a results address that is not PowerPAC's.
+  assert.throws(() => parsePolarisResults('<div></div>', polarisSite(denver)), error => error.cause.code === 'POLARIS_ROWS_EMPTY');
+  assert.throws(() => readResultsPage('<html></html>'), error => error.cause.code === 'POLARIS_RESULTS_SHAPE');
+  assert.throws(() => rowsUrl('https://catalog.denverlibrary.org/home.aspx'), error => error.code === 'CATALOG_UNRECOGNIZED' && error.cause.code === 'POLARIS_RESULTS_SHAPE');
+  // The book check carries the step through to the log's code (libraryBookSearch.js, catalog-lookup/check.js).
+  clearHttpCache();
+  serve(chain(DENVER, { results: '<html><body>Welcome</body></html>' }));
+  const observation = await searchLibraryBook(getProvider(getLibraryById('polaris:denver-co')), { title: 'Remarkably Bright Creatures', authors: ['Shelby Van Pelt'] });
+  assert.deepEqual(observation, { outcome: 'unknown', errorCode: 'CATALOG_UNRECOGNIZED' });
+  assert.equal(observation.errorCause, 'POLARIS_RESULTS_SHAPE');
+  // A network failure keeps the network's own code, however deep fetch put it.
+  clearHttpCache();
+  serve([Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) })]);
+  assert.equal(errorCodeFor(await failure(librarySearch(denver, 'Remarkably Bright Creatures'))), 'CATALOG_UNAVAILABLE:ECONNREFUSED');
+});
+
+test('"too many requests" is a busy catalog, never a refusal; the host is then left alone for a while', async () => {
+  for (const at of [0, 2]) {
+    clearHttpCache();
+    clearPolarisCoolOff();
+    const answers = chain(DENVER, { results: SHELL(), rows: ROWS() });
+    answers[at] = html('slow down', { status: 429 });
+    const calls = serve(answers);
+    const error = await failure(librarySearch(denver, 'Remarkably Bright Creatures'));
+    assert.equal(error.code, 'CATALOG_UNAVAILABLE');
+    assert.equal(errorCodeFor(error), 'CATALOG_UNAVAILABLE:HTTP_429');
+    assert.deepEqual({ ...couldntCheckFor(error) }, { outcome: 'couldnt_check', reason: 'unavailable' });
+    // Not asked again in the same check.
+    assert.equal(calls.length, at + 1);
+    // Nor by the next check, of any book: it answers busy without a request.
+    const next = await failure(librarySearch(denver, 'Lessons in Chemistry'));
+    assert.equal(errorCodeFor(next), 'CATALOG_HOST_BUSY:COOL_OFF');
+    assert.equal(couldntCheckFor(next).reason, 'busy');
+    assert.equal(calls.length, at + 1);
+  }
+  // The pause is the catalog's own Retry-After (30 s without one, five minutes at most); afterwards the host is asked again.
+  assert.deepEqual({ ...POLARIS_COOL_OFF }, { defaultMs: 30_000, maxMs: 300_000 });
+  const realNow = Date.now;
+  let at = realNow();
+  Date.now = () => at;
+  try {
+    for (const [retryAfter, stillBusyMs, freeMs] of [['2', 1_500, 2_100], [undefined, 29_000, 30_100], ['86400', 299_000, 300_100], ['soon', 29_000, 30_100]]) {
+      clearHttpCache();
+      clearPolarisCoolOff();
+      const started = at;
+      const calls = serve([html('slow down', { status: 429, ...(retryAfter ? { headers: { 'retry-after': retryAfter } } : {}) }), ...chain(DENVER, { results: SHELL(), rows: ROWS() })]);
+      await coded(librarySearch(denver, 'Remarkably Bright Creatures'), 'CATALOG_UNAVAILABLE');
+      at = started + stillBusyMs;
+      await coded(librarySearch(denver, 'Remarkably Bright Creatures'), 'CATALOG_HOST_BUSY');
+      assert.equal(calls.length, 1, String(retryAfter));
+      at = started + freeMs;
+      assert.equal((await librarySearch(denver, 'Remarkably Bright Creatures')).length, 10, String(retryAfter));
+    }
+  } finally {
+    Date.now = realNow;
+  }
+  // A wall's challenge page is a refusal even when it comes with 429, and starts no pause.
+  clearHttpCache();
+  clearPolarisCoolOff();
+  const calls = serve([html('<html><title>Just a moment...</title><script src="/cdn-cgi/challenge-platform/x"></script></html>', { status: 429 }), html('denied', { status: 403 })]);
+  await coded(librarySearch(denver, 'Remarkably Bright Creatures'), 'CATALOG_PROVIDER_BLOCKED');
+  await coded(librarySearch(denver, 'Lessons in Chemistry'), 'CATALOG_PROVIDER_BLOCKED');
+  assert.equal(calls.length, 2);
+});
+
+test('the second chain is polite: no retry without retries, without the requests or the time for a whole chain; it waits first', async () => {
+  const twice = () => { clearHttpCache(); return serve([...changedSession(), ...chain(DENVER, { results: SHELL(), rows: ROWS() })]); };
+  const first = 'CATALOG_UNRECOGNIZED:POLARIS_SESSION_CHANGED';
+  // An operation that sends every request once (a host whose circuit is open) sends no second chain.
+  let calls = twice();
+  assert.equal(errorCodeFor(await failure(withCatalogOperation({ noRetries: true }, () => librarySearch(denver, 'Remarkably Bright Creatures')))), first);
+  assert.equal(calls.length, 2);
+  // The request budget must cover a whole chain (5, with a redirect): a result mark's cap of 5 leaves 3 after the two requests made, and 6 leaves 4.
+  for (const maxRequests of [5, 6]) {
+    calls = twice();
+    assert.equal(errorCodeFor(await failure(withCatalogOperation({ maxRequests }, () => librarySearch(denver, 'Remarkably Bright Creatures')))), first);
+    assert.equal(calls.length, 2);
+  }
+  // Exactly enough: the second chain runs.
+  calls = twice();
+  assert.equal((await withCatalogOperation({ maxRequests: 7 }, () => librarySearch(denver, 'Remarkably Bright Creatures'))).length, 10);
+  assert.equal(calls.length, 6);
+  // The pause comes before the second chain, and counts against the check's deadline.
+  polarisRetry.waitMs = 60;
+  try {
+    calls = twice();
+    const times = [];
+    const startedAt = Date.now();
+    await withCatalogOperation({ gate: async () => { times.push(Date.now() - startedAt); } }, () => librarySearch(denver, 'Remarkably Bright Creatures'));
+    assert.equal(times.length, 6);
+    assert.ok(times[2] - times[1] >= 50, `waited ${times[2] - times[1]} ms`);
+    calls = twice();
+    polarisRetry.waitMs = 5_000;
+    const late = await failure(withCatalogOperation({ deadlineAt: Date.now() + RETRY_ROOM_MS + 2_000 }, () => librarySearch(denver, 'Remarkably Bright Creatures')));
+    assert.equal(errorCodeFor(late), first);
+    assert.equal(calls.length, 2);
+  } finally {
+    polarisRetry.waitMs = 0;
+  }
+  // The second chain ran out of time: the first chain's failure is the answer.
+  clearHttpCache();
+  calls = serve([...changedSession(), Object.assign(new Error('request deadline exceeded'), { name: 'AbortError' })]);
+  assert.equal(errorCodeFor(await failure(librarySearch(denver, 'Remarkably Bright Creatures'))), first);
+  assert.equal(calls.length, 3);
+});
+
+test('a chain that lost its session or its rows is tried once more in a new session; nothing else is', async () => {
+  // The session changed mid-chain; the second chain, in a new session, answers.
+  let calls = serve([...changedSession(), ...chain(DENVER, { results: SHELL(), rows: ROWS() })]);
+  const rows = await librarySearch(denver, 'Remarkably Bright Creatures');
+  assert.equal(rows.length, 10);
+  assert.equal(calls.length, 6);
+  // A fresh cookie jar: the second chain's first request carries no cookie, and its later ones only its own session.
+  assert.equal(calls[2].options.headers.Cookie, undefined);
+  assert.equal(new URL(calls[2].url).pathname, '/search/searchresults.aspx');
+  assert.match(calls[3].options.headers.Cookie, /ASP\.NET_SessionId=fixture-session/);
+  assert.ok(!/another-session/.test(calls.slice(2).map(call => call.options.headers.Cookie || '').join(';')));
+  // Never a third chain.
+  clearHttpCache();
+  calls = serve([...changedSession(), ...changedSession(), ...chain(DENVER, { results: SHELL(), rows: ROWS() })]);
+  assert.equal((await failure(librarySearch(denver, 'Remarkably Bright Creatures'))).cause.code, 'POLARIS_SESSION_CHANGED');
+  assert.equal(calls.length, 4);
+  // A page the app cannot read is not asked for again.
+  clearHttpCache();
+  calls = serve([...chain(DENVER, { results: '<html><body>Welcome</body></html>' }), ...chain(DENVER, { results: SHELL(), rows: ROWS() })]);
+  assert.equal((await failure(librarySearch(denver, 'Remarkably Bright Creatures'))).cause.code, 'POLARIS_RESULTS_SHAPE');
+  assert.equal(calls.length, 3);
+  // Nor is a wall met by the second chain turned back into the first failure.
+  clearHttpCache();
+  calls = serve([...changedSession(), html('denied', { status: 403 })]);
+  await coded(librarySearch(denver, 'Remarkably Bright Creatures'), 'CATALOG_PROVIDER_BLOCKED');
+  assert.equal(calls.length, 3);
+  // No room before the check's deadline: the first failure stands, and nothing more is sent.
+  clearHttpCache();
+  calls = serve([...changedSession(), ...chain(DENVER, { results: SHELL(), rows: ROWS() })]);
+  const late = await failure(withCatalogOperation({ deadlineAt: Date.now() + RETRY_ROOM_MS - 2_000 }, () => librarySearch(denver, 'Remarkably Bright Creatures')));
+  assert.equal(errorCodeFor(late), 'CATALOG_UNRECOGNIZED:POLARIS_SESSION_CHANGED');
+  assert.equal(calls.length, 2);
+  // A marking run's request cap stops the second chain: the first chain's failure is the answer, not our limit.
+  clearHttpCache();
+  calls = serve([...changedSession(), ...chain(DENVER, { results: SHELL(), rows: ROWS() })]);
+  const capped = await failure(withCatalogOperation({ maxRequests: 3 }, () => librarySearch(denver, 'Remarkably Bright Creatures')));
+  assert.equal(errorCodeFor(capped), 'CATALOG_UNRECOGNIZED:POLARIS_SESSION_CHANGED');
+  assert.equal(calls.length, 2);
+  // The second chain's requests are paced and read by robots like any others.
+  clearHttpCache();
+  calls = serve([...changedSession(), ...chain(DENVER, { results: SHELL(), rows: ROWS() })]);
+  const asked = [], turns = [];
+  await withCatalogOperation({ robots: async url => { asked.push(url); return { allowed: true, delayMs: 0 }; }, gate: async host => { turns.push(host); } },
+    () => librarySearch(denver, 'Remarkably Bright Creatures'));
+  assert.equal(asked.length, 6);
+  assert.deepEqual(turns, Array(6).fill('catalog.denverlibrary.org'));
 });

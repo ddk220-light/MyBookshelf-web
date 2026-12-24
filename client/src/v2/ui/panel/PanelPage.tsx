@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useMessages } from '../../i18n';
 import { useDeskSlot } from '../desk/layoutMode';
 import { AlertGlyph, BackGlyph, CloseGlyph, OfflineGlyph } from '../home/homeIcons';
 import './panel-pages.css';
@@ -21,13 +22,14 @@ export function canGoBack(): boolean {
 export function BackLink({ fallback = '/', fallbackState = { overlay: 'panel' } }: { fallback?: string; fallbackState?: unknown }) {
   const navigate = useNavigate();
   const slot = useDeskSlot();
-  if (slot) return <SlotClose label="Close" onClose={slot.close} />;
+  const m = useMessages();
+  if (slot) return <SlotClose label={m.common.close} onClose={slot.close} />;
   return <Link className="page-back" to={fallback} state={fallbackState} onClick={event => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (!canGoBack()) return;
     event.preventDefault();
     navigate(-1);
-  }}><BackGlyph />Back</Link>;
+  }}><BackGlyph />{m.common.back}</Link>;
 }
 
 /** The middle slot's close button (DeskBook board): 44 px, top right. */

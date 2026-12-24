@@ -114,13 +114,13 @@ export function authOptions({
       verifiedOidc,
       passwordRotation,
       deletionSchema,
-      // Log in with an emailed link: existing accounts only, single use,
+      // Log in or create an account with an emailed link: single use,
       // 15 minutes, only a hash of the token is stored. Reached only through
       // the /api/account facade (auth-actions.js), never the raw routes.
       magicLink({
         storeToken: "hashed",
         expiresIn: 15 * 60,
-        disableSignUp: true,
+        disableSignUp: false,
         sendMagicLink: sendMagicLink ?? mailUnavailable,
       }),
     ],

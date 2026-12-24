@@ -114,7 +114,8 @@ function primaryProvider(library) {
     case 'chamo':
       return withIsbnSearch({ checkAvailability: (isbn) => chamo.checkPublicAvailability(library, isbn) });
     case 'libsys':
-      return withIsbnSearch({ checkAvailability: normalize((isbn) => libsys.checkAvailability(library, isbn)) });
+      return { checkAvailability: normalize((isbn) => libsys.checkAvailability(library, isbn)),
+        search: term => libsys.librarySearch(library, term) };
     case 'vega':
       return withIsbnSearch({ checkAvailability: (isbn) => vega.checkAvailability(library, isbn) });
     case 'aspen':

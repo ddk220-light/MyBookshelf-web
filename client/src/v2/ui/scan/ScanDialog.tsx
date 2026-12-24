@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type K
 import { BrowserIsbnScanner, type IsbnScanner } from '../../camera';
 import { isValidIsbn13 } from '../../context';
 import { trackEvent } from '../../googleTag';
+import { useMessages } from '../../i18n';
 import { trapTab } from '../home/dialogFocus';
 import { CameraOffGlyph, CloseGlyph, SearchGlyph, WarningGlyph } from '../home/homeIcons';
 import './scan.css';
@@ -195,9 +196,10 @@ export function ScanDialog({ open, onClose, onIsbn, onSearchByTitle, returnFocus
     if (event.clientX > box.right || event.clientX < box.left || event.clientY < box.top || event.clientY > box.bottom) onClose();
   };
 
-  const title = mode === 'no-camera' ? 'Type the ISBN' : mode === 'no-match' ? 'Couldn’t match that barcode' : 'Scan the barcode';
+  const m = useMessages(), s = m.scan;
+  const title = mode === 'no-camera' ? s.typeTitle : mode === 'no-match' ? s.noMatchTitle : s.scanTitle;
   const plain = mode === 'camera' && !notice && !busy;
-  const line = busy ? 'Finding…' : notice === 'not-isbn' ? 'Not an ISBN. Try the back cover.' : notice === 'check' ? 'Check the ISBN.' : notice === 'failed' ? 'Couldn’t search. Try again.' : null;
+  const line = busy ? s.finding : notice === 'not-isbn' ? s.notIsbn : notice === 'check' ? s.checkIsbn : notice === 'failed' ? s.couldntSearch : null;
 
   return <dialog ref={ref} className="scan-dialog" aria-labelledby={titleId} onKeyDown={keyDown} onClick={backdrop}
     onCancel={event => { event.preventDefault(); onClose(); }} onClose={() => { if (open) onClose(); }}>
@@ -205,29 +207,29 @@ export function ScanDialog({ open, onClose, onIsbn, onSearchByTitle, returnFocus
       <span className="scan-handle" aria-hidden="true" />
       <div className="scan-header">
         <h2 id={titleId}>{title}</h2>
-        <button type="button" className="scan-close" aria-label="Close" onClick={onClose}><CloseGlyph /></button>
+        <button type="button" className="scan-close" aria-label={m.common.close} onClick={onClose}><CloseGlyph /></button>
       </div>
 
       {mode === 'no-match' ? <div className="scan-actions">
-        <button type="button" className="home-button scan-search-title" onClick={onSearchByTitle}><SearchGlyph />Search by title</button>
-        <button type="button" className="home-button home-button-outline" onClick={scanAgain}>{noCamera.current ? 'Try again' : 'Scan again'}</button>
+        <button type="button" className="home-button scan-search-title" onClick={onSearchByTitle}><SearchGlyph />{s.searchByTitle}</button>
+        <button type="button" className="home-button home-button-outline" onClick={scanAgain}>{noCamera.current ? m.common.tryAgain : s.scanAgain}</button>
       </div> : <>
         {mode === 'camera' && <div className="scan-camera">
-          <video ref={video} muted playsInline aria-label="Camera view" />
+          <video ref={video} muted playsInline aria-label={s.cameraView} />
           <span className="scan-frame" aria-hidden="true"><span className="scan-line" /></span>
         </div>}
         {(mode === 'blocked' || mode === 'busy-camera') && <div className="scan-camera scan-camera-small scan-camera-off">
           <CameraOffGlyph />
-          <button type="button" className="scan-allow" onClick={retryCamera}>{mode === 'blocked' ? 'Allow camera' : 'Try again'}</button>
+          <button type="button" className="scan-allow" onClick={retryCamera}>{mode === 'blocked' ? s.allowCamera : m.common.tryAgain}</button>
         </div>}
-        {plain && <p className="scan-hint">Barcode on the back cover</p>}
+        {plain && <p className="scan-hint">{s.hint}</p>}
         <div className="scan-status" role="status">{line && <p className={'scan-notice' + (busy ? ' scan-notice-quiet' : '')}>{!busy && <WarningGlyph />}{line}</p>}</div>
-        {plain && <p className="scan-or" aria-hidden="true"><span>or type the number under the barcode</span></p>}
+        {plain && <p className="scan-or" aria-hidden="true"><span>{s.or}</span></p>}
         <form className="scan-isbn" onSubmit={submitTyped}>
           <input id="scan-isbn" aria-label="ISBN" inputMode="numeric" enterKeyHint="search" autoComplete="off" spellCheck={false} maxLength={20}
-            placeholder={mode === 'no-camera' ? '978…' : plain ? 'ISBN, 10 or 13 digits' : 'Or type the ISBN'}
+            placeholder={mode === 'no-camera' ? '978…' : plain ? s.placeholder : s.placeholderOr}
             value={typed} onChange={event => { setTyped(event.target.value); if (notice === 'check') setNotice(null); }} />
-          <button type="submit" className="scan-find" disabled={busy}>Find</button>
+          <button type="submit" className="scan-find" disabled={busy}>{s.find}</button>
         </form>
       </>}
     </>}

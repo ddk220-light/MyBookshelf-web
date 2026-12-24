@@ -139,24 +139,65 @@ export const serverSuggestions: SuggestionSource = {
   wanted: serverHasSomethingToAdd,
   async load(context, signal, previous = []) {
     const keys = recentBookKeys(context);
-    const answers = await Promise.allSettled(keys.map(key => publicApi.relatedSuggestions(key, signal)));
+    const libraryId = context.libraryId;
+    const libraryPromise = libraryId
+      ? publicApi.librarySuggestions(libraryId, signal).catch(error => {
+        if (signal.aborted) throw error;
+        return { books: [] };
+      })
+      : Promise.resolve({ books: [] });
+    const [answers, libraryResult] = await Promise.all([
+      Promise.allSettled(keys.map(key => publicApi.relatedSuggestions(key, signal))),
+      libraryPromise,
+    ]);
     if (signal.aborted) throw aborted();
+    const libraryBooksRaw = libraryId ? parseServerSuggestions(libraryResult.books).map(book => ({ ...book, foundIn: libraryId })) : [];
+    const libraryBooks = libraryBooksRaw.length ? suggestionCandidates([libraryBooksRaw], context.savedBooks, CANDIDATE_LIMIT) : [];
     const failed = answers.filter(answer => answer.status === 'rejected').length;
-    if (keys.length && failed === keys.length) throw new Error('No related list could be read.');
+    if (keys.length && failed === keys.length && !libraryBooks.length) throw new Error('No related list could be read.');
     const partial = failed > 0 || answers.some(answer => answer.status === 'fulfilled' && answer.value.partial);
     const lists = answers.map(answer => (answer.status === 'fulfilled' ? parseServerSuggestions(answer.value.books) : []));
     const seed = context.seed || SEED_SUGGESTIONS;
     const candidates = mergeCandidates(lists, context.savedBooks, seed);
     let books = candidates;
-    const libraryId = context.libraryId;
-    if (libraryId && candidates.length) {
-      try {
-        const stored = await publicApi.holdingsLookup(libraryId, candidates.map(book => ({ bookKey: book.bookKey, ...(validIsbn13(book.isbn13) ? { isbn13: book.isbn13 } : {}) })), signal);
-        const asked = new Set(candidates.map(book => book.bookKey));
-        books = liftFound(candidates, new Set(Object.entries(stored).filter(([bookKey, answer]) => answer === 'found' && asked.has(bookKey)).map(([bookKey]) => bookKey)), libraryId);
-      } catch (error) {
-        if (signal.aborted) throw error;
-        // No answer: no badge.
+    if (libraryId) {
+      const libKeys = new Set(libraryBooks.map(book => book.bookKey));
+      const toLookup = libraryBooks.length && !keys.length && libraryBooks.length >= 5
+        ? []
+        : candidates.filter(book => !libKeys.has(book.bookKey));
+      const foundKeys = new Set<string>(libKeys);
+      if (toLookup.length) {
+        try {
+          const stored = await publicApi.holdingsLookup(
+            libraryId,
+            toLookup.map(book => ({
+              bookKey: book.bookKey,
+              ...(validIsbn13(book.isbn13) ? { isbn13: book.isbn13 } : {}),
+            })),
+            signal,
+          );
+          const asked = new Set(toLookup.map(book => book.bookKey));
+          for (const [bookKey, answer] of Object.entries(stored)) {
+            if (answer === 'found' && asked.has(bookKey)) foundKeys.add(bookKey);
+          }
+        } catch (error) {
+          if (signal.aborted) throw error;
+          // No answer: keep verified libraryBooks badges only.
+        }
+      }
+      if (libraryBooks.length) {
+        const seedKeys = new Set(seed.map(book => book.bookKey));
+        const relatedFound = candidates
+          .filter(book => !libKeys.has(book.bookKey) && !seedKeys.has(book.bookKey) && foundKeys.has(book.bookKey))
+          .map(book => ({ ...book, foundIn: libraryId }));
+        const relatedOther = candidates.filter(book => !libKeys.has(book.bookKey) && !seedKeys.has(book.bookKey) && !foundKeys.has(book.bookKey));
+        const seedFound = candidates
+          .filter(book => !libKeys.has(book.bookKey) && seedKeys.has(book.bookKey) && foundKeys.has(book.bookKey))
+          .map(book => ({ ...book, foundIn: libraryId }));
+        const seedOther = candidates.filter(book => !libKeys.has(book.bookKey) && seedKeys.has(book.bookKey) && !foundKeys.has(book.bookKey));
+        books = suggestionCandidates([relatedFound, libraryBooks, seedFound, relatedOther, seedOther], context.savedBooks, CANDIDATE_LIMIT);
+      } else {
+        books = liftFound(candidates, foundKeys, libraryId);
       }
     }
     if (!partial) return books;

@@ -37,8 +37,8 @@ export const SUGGESTION_OPACITY = 0.75;
  * `.cover3d-face`: `linear-gradient(115deg, rgb(255 255 255 / .16), transparent 45%)`).
  */
 export const COVER_SHEEN = 0.16;
-/** `--shelf-back` in each reading light (home.css; a unit test keeps the two in step). */
-export const SHELF_BACKS = { daylight: '#efe5d3', lamplight: '#2b2621', ink: '#e9edf2' } as const;
+/** `--shelf-back` in Option A Printed Monograph (home.css; a unit test keeps the two in step). */
+export const SHELF_BACKS = { daylight: '#ffffff' } as const;
 export const MIN_TEXT_CONTRAST = 4.5;
 
 type Rgb = [number, number, number];

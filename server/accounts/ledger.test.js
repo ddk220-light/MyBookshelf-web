@@ -5,7 +5,7 @@ import { createDeletionLedger } from "../jobs/deletion-ledger.js";
 import { encryptMail } from "../jobs/mail.js";
 import { revokeProvider } from "../jobs/provider-cleanup.js";
 import { memoryBlob } from "./test-ledger.js";
-test("independent private ledger is immutable, retains suppression for 35 days and bounds encrypted provider material to 30 days", async () => {
+test("independent private ledger is immutable, retains suppression for 35 days and bounds encrypted provider material to 35 days", async () => {
   const blob = memoryBlob(),
     ledger = createDeletionLedger(
       { deletionLedgerToken: "synthetic-private-token" },

@@ -17,6 +17,8 @@ import { createCatalogMaintenanceMiddleware } from './cron.js';
 import { createCheckBudget } from './checkBudget.js';
 import { createCatalogLookup, createLookupRecorder } from '../services/catalog-lookup/index.js';
 import { withTestSetupLock } from '../accounts/test-database.js';
+import { createBookAlerts, readBookAlertConfig } from './alerts.js';
+import { createPgAlertRows, runAlertChecks } from './alertChecks.js';
 
 // Runs only against a disposable local database whose name ends in _test,
 // e.g. CATALOG_TEST_DATABASE_URL=postgres://postgres:...@127.0.0.1:5432/catalog_test
@@ -26,14 +28,14 @@ const roleURL = role => { const url = new URL(connectionString); url.username = 
 const DAY = 24 * 60 * 60 * 1000;
 // Shared with admin/role.integration.test.js.
 const CATALOG_SETUP_LOCK = 'mybookshelf-catalog-test-setup';
-const TABLES = 'holdings_answers, library_profiles, library_check_events, library_health, usage_events, usage_daily_totals, library_requests, library_request_contacts, problem_reports, submission_buckets, host_request_windows, host_request_slots';
+const TABLES = 'holdings_answers, library_profiles, library_check_events, library_health, usage_events, usage_daily_totals, library_requests, library_request_contacts, problem_reports, submission_buckets, host_request_windows, host_request_slots, book_alerts, book_reviews, book_review_helpful';
 
 async function prepare(t) {
   const url = new URL(connectionString);
   assert.ok(['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname.endsWith('_test'), 'a disposable local *_test database only');
   const admin = new Pool({ connectionString, max: 2 });
   await migrateCatalog(admin);
-  assert.equal(await migrateCatalog(admin), 4, 'migrations are idempotent');
+  assert.equal(await migrateCatalog(admin), 6, 'migrations are idempotent');
   const grants = await readFile(new URL('./runtime-grants.sql', import.meta.url), 'utf8');
   // admin/role.integration.test.js changes grants on the same tables at the same time.
   await withTestSetupLock(admin, CATALOG_SETUP_LOCK, async c => {
@@ -476,4 +478,89 @@ test('admin HTTP routes with a real account session: 404 until listed, then read
   assert.equal((await admin.query(`SELECT status FROM library_requests WHERE request_key = 'setagaya'`)).rows[0].status, 'added');
   // Signed out again: the unknown-path answer.
   assert.equal((await call('/api/admin/summary')).status, 410);
+});
+
+test('book alerts: request, confirm and stop as the runtime role (never reading the address); the weekly check and expiry as the worker', { skip, timeout: 60_000 }, async t => {
+  const { admin, runtime, worker } = await prepare(t);
+  const config = readBookAlertConfig({ BOOK_ALERTS: 'on', RESEND_API_KEY: 're_test', ACCOUNTS_MAIL_FROM: 'MyBookshelf <alerts@example.org>' },
+    { durable: true, bucketSecret: 'k'.repeat(40) });
+  const sent = [];
+  const send = async (message, options) => { sent.push({ message, options }); };
+  const alerts = createBookAlerts({ db: runtime, config, policyFor: () => ({}), defer: task => task(), send });
+  const context = { address: '203.0.113.9', libraryName: 'Anna Centenary Library', title: 'Wings of Fire', bookPath: '/app/books/x' };
+  const book = { email: 'reader@example.org', libraryId: 'koha:a', bookKey: 'v1:isbn:9788173711466' };
+  assert.equal(await alerts.request(book, context), 'sent');
+  assert.equal(sent.length, 1);
+  const token = /#token=([A-Za-z0-9_-]{43})/.exec(sent[0].message.text)[1];
+  const stored = (await admin.query('SELECT email, email_digest, status, confirm_digest, next_check_at FROM book_alerts')).rows;
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].status, 'pending');
+  assert.equal(stored[0].next_check_at, null);
+  assert.ok(!stored[0].email_digest.includes('reader') && stored[0].confirm_digest !== token);
+  // The runtime role writes the address but can never read it back.
+  await assert.rejects(runtime.query('SELECT email FROM book_alerts'), { code: '42501' });
+  await assert.rejects(runtime.query('SELECT * FROM book_alerts'), { code: '42501' });
+  // The limit buckets are keyed digests: no address in them.
+  const buckets = (await admin.query('SELECT bucket FROM submission_buckets')).rows;
+  assert.ok(buckets.length >= 2 && buckets.every(row => !row.bucket.toString('latin1').includes('reader') && !row.bucket.toString('latin1').includes('203.0.113.9')));
+
+  // Asking again for the same book while pending: a fresh link, one row.
+  assert.equal(await alerts.request(book, context), 'sent');
+  assert.equal(sent.length, 2);
+  const fresh = /#token=([A-Za-z0-9_-]{43})/.exec(sent[1].message.text)[1];
+  assert.deepEqual(await alerts.preview(token), { status: 'expired' }, 'the first link was replaced');
+  assert.deepEqual(await alerts.confirm(token), { status: 'expired' }, 'the first link was replaced');
+  // Opening the link (the page's preview) reads only: the alert stays pending.
+  assert.deepEqual(await alerts.preview(fresh), { status: 'pending', title: 'Wings of Fire', library: 'Anna Centenary Library' });
+  assert.deepEqual(await alerts.preview(fresh), { status: 'pending', title: 'Wings of Fire', library: 'Anna Centenary Library' });
+  assert.deepEqual((await admin.query('SELECT status, confirmed_at, next_check_at FROM book_alerts')).rows, [{ status: 'pending', confirmed_at: null, next_check_at: null }]);
+  assert.deepEqual(await alerts.confirm(fresh), { status: 'confirmed', title: 'Wings of Fire', library: 'Anna Centenary Library' });
+  assert.deepEqual(await alerts.preview(fresh), { status: 'confirmed', title: 'Wings of Fire', library: 'Anna Centenary Library' }, 'opened again once on');
+  assert.deepEqual(await alerts.confirm(fresh), { status: 'confirmed', title: 'Wings of Fire', library: 'Anna Centenary Library' }, 'a second tap says on again');
+  const active = (await admin.query(`SELECT status, next_check_at > now() + interval '6 days' AS week, expires_at > now() + interval '5 months' AS months FROM book_alerts`)).rows[0];
+  assert.deepEqual(active, { status: 'active', week: true, months: true });
+  // An alert already on: no new email.
+  assert.equal(await alerts.request(book, context), 'sent');
+  assert.equal(sent.length, 2);
+
+  // The weekly check, with a fake lookup: never a real catalog.
+  await admin.query(`UPDATE book_alerts SET next_check_at = now() - interval '1 minute'`);
+  const rows = createPgAlertRows(worker);
+  const asked = [];
+  const result = await runAlertChecks({ rows, check: async alert => { asked.push(alert); return { answer: 'not_found' }; }, library: () => ({ capabilities: { publicAvailability: true } }),
+    bookPath: () => '/app/books/x', policyFor: () => ({}), config, send });
+  assert.deepEqual(result, { due: 1, checked: 1, found: 0, mailed: 0, skipped: 0 });
+  assert.deepEqual(asked, [{ libraryId: 'koha:a', bookKey: 'v1:isbn:9788173711466' }]);
+  assert.equal((await admin.query(`SELECT next_check_at > now() + interval '6 days' AS week FROM book_alerts`)).rows[0].week, true);
+  await admin.query(`UPDATE book_alerts SET next_check_at = now() - interval '1 minute'`);
+  const found = await runAlertChecks({ rows, check: async () => ({ answer: 'found' }), library: () => ({ capabilities: { publicAvailability: true } }),
+    bookPath: () => '/app/books/x', policyFor: () => ({}), config, send });
+  assert.deepEqual(found, { due: 1, checked: 1, found: 1, mailed: 1, skipped: 0 });
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].message.to, 'reader@example.org');
+  assert.equal(sent[2].message.subject, 'Wings of Fire is now at Anna Centenary Library');
+  assert.equal((await admin.query('SELECT count(*)::int AS n FROM book_alerts')).rows[0].n, 0, 'found: the alert is gone');
+  // The worker cannot add alerts or change who gets them.
+  await assert.rejects(worker.query(`UPDATE book_alerts SET email = 'x@example.org'`), { code: '42501' });
+
+  // Stop: one alert, then all of an address. (A new hour for the limit of three confirm emails an hour per address.)
+  await admin.query('DELETE FROM submission_buckets');
+  for (const bookKey of ['v1:openlibrary:OL1W', 'v1:openlibrary:OL2W']) assert.equal(await alerts.request({ ...book, bookKey }, context), 'sent');
+  const stopOne = /Stop this alert: \S+#token=(\S+)/.exec(sent.at(-1).message.text)[1];
+  const stopAll = /Stop all my alerts: \S+#token=(\S+)/.exec(sent.at(-1).message.text)[1];
+  assert.deepEqual(await alerts.stop(decodeURIComponent(stopOne)), { status: 'stopped', scope: 'one' });
+  assert.equal((await admin.query('SELECT count(*)::int AS n FROM book_alerts')).rows[0].n, 1);
+  assert.deepEqual(await alerts.stop(decodeURIComponent(stopAll)), { status: 'stopped', scope: 'all' });
+  assert.equal((await admin.query('SELECT count(*)::int AS n FROM book_alerts')).rows[0].n, 0);
+
+  // Expiry: the daily maintenance deletes alerts past their end, silently.
+  assert.equal(await alerts.request({ ...book, bookKey: 'v1:openlibrary:OL3W' }, context), 'sent');
+  assert.equal(await alerts.request({ ...book, bookKey: 'v1:openlibrary:OL4W' }, context), 'limited', 'a fourth confirm email in the hour');
+  await admin.query('DELETE FROM submission_buckets');
+  assert.equal(await alerts.request(book, context), 'sent');
+  await admin.query(`UPDATE book_alerts SET expires_at = now() - interval '1 minute'`);
+  const maintenance = await runCatalogMaintenance(worker, { policy: createCatalogPolicy() });
+  assert.equal(maintenance.alerts, 2);
+  assert.ok(!(maintenance.failed || []).includes('alerts'));
+  assert.equal((await admin.query('SELECT count(*)::int AS n FROM book_alerts')).rows[0].n, 0);
 });

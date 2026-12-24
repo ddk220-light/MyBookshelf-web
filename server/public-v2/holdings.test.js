@@ -42,14 +42,15 @@ const books = {
 
 function harness({ observe = () => ({ outcome: 'available', matchKind: 'exact_isbn', recognizedExact: true }), usageLogEnabled = false,
   policies = { schemaVersion: 1, libraries: { [optedOut.id]: { storeAnswers: false, reason: 'Test', reviewedOn: '2026-11-12' } } },
-  searchCapMs, backgroundChecksEnabled = true, finishInBackground = false, bookDeadlineMs, functionWorkMs, searches = null, bookService = books, checkLimits = null } = {}) {
+  searchCapMs, backgroundChecksEnabled = true, finishInBackground = false, bookDeadlineMs, functionWorkMs, searches = null, bookService = books, checkLimits = null, marksLimits = null } = {}) {
   const pending = [];
   const defer = task => { pending.push(Promise.resolve().then(task).catch(() => {})); };
   const logged = [];
   const calls = [];
   const config = { ...readCatalogStoreConfig({}), usageLogEnabled, backgroundChecksEnabled };
   const built = createCatalogStore({ config, db: null, defer, usageSink: row => logged.push(row), policy: createCatalogPolicy({ policies }) });
-  const store = checkLimits ? { ...built, checkBudget: createCheckBudget({ limits: checkLimits }) } : built;
+  const store = checkLimits || marksLimits ? { ...built, ...(checkLimits ? { checkBudget: createCheckBudget({ limits: checkLimits }) } : {}),
+    ...(marksLimits ? { marksBudget: createCheckBudget({ limits: marksLimits, scope: 'marks' }) } : {}) } : built;
   const provider = { checkAvailability: async isbn => { calls.push(isbn); return observe(isbn); }, ...(searches || {}) };
   const platforms = bookDeadlineMs ? { ...UNPACED, vega: { ...UNPACED.vega, book: { ...UNPACED.vega.book, deadlineMs: bookDeadlineMs } } } : UNPACED;
   const lookup = createCatalogLookup({ providerFor: () => provider, robots: null, platforms, env: {}, ...(finishInBackground ? { defer } : {}),
@@ -355,7 +356,8 @@ test('the result-marking response ends by its cap with a slow catalog, and the k
   const off = harness({ backgroundChecksEnabled: false });
   const skipped = await request(off.app).post('/api/v2/holdings/search').buffer(true).parse((res, done) => { let text = ''; res.on('data', c => { text += c; }); res.on('end', () => done(null, text)); })
     .send({ libraryId: vega.id, query: 'wings', books: [{ bookKey: `v1:isbn:${ISBN_A}` }] });
-  assert.deepEqual(lines(skipped.body), [{ type: 'done', unchecked: [`v1:isbn:${ISBN_A}`], notFound: [], couldntCheck: [] }]);
+  // No check ran: the last line says so, and the app then shows no verdict.
+  assert.deepEqual(lines(skipped.body), [{ type: 'done', unchecked: [`v1:isbn:${ISBN_A}`], notFound: [], couldntCheck: [], skipped: true }]);
   assert.equal(off.calls.length, 0);
 });
 
@@ -719,6 +721,31 @@ test('the book check has a budget per library and per client; over it the answer
   assert.equal(client.calls.length, 2);
 });
 
+// A library page's search box starts a marking run on arrival, and anyone can
+// link to it: marking runs have the same kind of budget, counted apart from
+// the book check's. Over it every book is "couldn't check" (never "not
+// found") and the catalog is not asked.
+test('result marking has a budget per library and per client; over it nothing is asked and every book is couldn’t check', async () => {
+  const body = { libraryId: vega.id, query: 'wings', books: [{ bookKey: 'v1:openlibrary:OL1W' }, { bookKey: 'v1:openlibrary:OL2W' }] };
+  const marks = (app, ip, send = body) => request(app).post('/api/v2/holdings/search').set('X-Forwarded-For', ip).send(send).then(response => lines(response.text));
+  const { app, calls, logged } = harness({ usageLogEnabled: true, marksLimits: { perLibraryPerMinute: 2, perClientPerMinute: 10, perClientPerDay: 100 } });
+  assert.deepEqual((await marks(app, '203.0.113.40')).filter(line => line.type === 'mark').map(line => line.bookKey), body.books.map(book => book.bookKey));
+  await marks(app, '198.51.100.40');
+  const asked = calls.length;
+  assert.ok(asked > 0);
+  assert.deepEqual(await marks(app, '192.0.2.40'), [{ type: 'done', unchecked: body.books.map(book => book.bookKey), notFound: [], couldntCheck: body.books.map(book => book.bookKey) }]);
+  assert.equal(calls.length, asked, 'the third run never reached the catalog');
+  assert.ok(logged.some(row => row.kind === 'result_marks' && row.outcome === 'busy'));
+  // Another library has its own budget, and the book check's budget is untouched.
+  assert.ok((await marks(app, '192.0.2.40', { ...body, libraryId: optedOut.id })).some(line => line.type === 'mark'));
+  assert.equal((await request(app).post('/api/v2/holdings/check').set('X-Forwarded-For', '192.0.2.40').send({ libraryId: vega.id, bookKey: 'v1:openlibrary:OL2W' })).body.answer, 'found');
+
+  const client = harness({ marksLimits: { perLibraryPerMinute: 100, perClientPerMinute: 1, perClientPerDay: 100 } });
+  assert.ok((await marks(client.app, '203.0.113.41')).some(line => line.type === 'mark'));
+  assert.deepEqual((await marks(client.app, '203.0.113.41')).at(-1).couldntCheck, body.books.map(book => book.bookKey));
+  assert.ok((await marks(client.app, '203.0.113.42')).some(line => line.type === 'mark'), 'another client is not limited');
+});
+
 test('the client budget keeps no address: only keyed digests of the address and the day, as the submission limits do', async () => {
   const taken = [];
   const budget = createCheckBudget({ secret: 's'.repeat(32), db: { query: async (sql, [buckets, seconds]) => {
@@ -751,5 +778,67 @@ test('the client budget keeps no address: only keyed digests of the address and 
   // Over budget in the store: which budget is spent.
   const full = createCheckBudget({ secret: 's'.repeat(32), db: { query: async (sql, [buckets]) => ({ rows: buckets.map((bucket, index) => ({ bucket, count: index === 0 ? 21 : 1 })) }) } });
   assert.equal(await full.take({ libraryId: vega.id, address: 'c' }), 'library');
+});
+
+test('Always-Hybrid: DB hit returns found with ranked matches and 0 live OPAC calls; DB miss falls back live', async () => {
+  const dbHits = new Map([[`v1:isbn:${ISBN_A}`, {
+    outcome: 'found',
+    evidence: 'catalog_record',
+    catalogUrl: 'https://catalog.example/record/14',
+    catalogLinkKind: 'record',
+    matches: [{ title: 'Wings of Fire', author: 'A. P. J. Abdul Kalam', url: 'https://catalog.example/record/14' }],
+    preindexed: true,
+    foundBy: 'title',
+  }]]);
+  const popularHoldings = {
+    async searchBookHoldings(_lib, book) {
+      return book.title === 'Wings of Fire' ? dbHits.get(`v1:isbn:${ISBN_A}`) : null;
+    },
+    async searchHoldingsBatch(_lib, list) {
+      const out = new Map();
+      for (const item of list) if (dbHits.has(item.bookKey)) out.set(item.bookKey, dbHits.get(item.bookKey));
+      return out;
+    },
+    async readAnswers() { return []; },
+  };
+  const liveCalls = [];
+  const config = { ...readCatalogStoreConfig({}), backgroundChecksEnabled: true };
+  const baseStore = createCatalogStore({ config, db: null });
+  const store = { ...baseStore, popularHoldings };
+  const provider = {
+    checkAvailability: async isbn => { liveCalls.push(isbn); return { outcome: 'available', matchKind: 'exact_isbn', recognizedExact: true }; },
+  };
+  const lookup = createCatalogLookup({
+    providerFor: () => provider,
+    robots: null,
+    platforms: UNPACED,
+    env: {},
+    popularHoldings,
+    recorder: createLookupRecorder({ answers: store.answers, health: store.health, policyFor: store.policyFor }),
+    hostGate: store.hostGate,
+  });
+  const app = makeTestApp(express => {
+    express.use('/api/v2', createPublicV2Router({ directory, books, catalogStore: store, lookup, rateLimit: { limit: 1000 } }));
+  });
+
+  // 1. DB hit -> instant found with matches, 0 live calls
+  const hitRes = await request(app).post('/api/v2/holdings/check').send({ libraryId: vega.id, bookKey: `v1:isbn:${ISBN_A}` });
+  assert.equal(hitRes.status, 200);
+  assert.equal(hitRes.body.answer, 'found');
+  assert.deepEqual(hitRes.body.matches, [{ title: 'Wings of Fire', author: 'A. P. J. Abdul Kalam', url: 'https://catalog.example/record/14' }]);
+  assert.equal(liveCalls.length, 0, 'DB hit must make zero live OPAC calls');
+
+  // 2. Shelf lookup matches title-only unresolved item via searchHoldingsBatch
+  const shelfRes = await request(app).post('/api/v2/holdings/lookup').send({
+    libraryId: vega.id,
+    books: [{ bookKey: `v1:isbn:${ISBN_A}`, title: 'Wings of Fire' }, { bookKey: 'v1:openlibrary:OL1W', title: 'Matilda' }],
+  });
+  assert.deepEqual(shelfRes.body, { answers: { [`v1:isbn:${ISBN_A}`]: 'found' } });
+
+  // 3. DB miss -> falls through cleanly to live OPAC check
+  const missRes = await request(app).post('/api/v2/holdings/check').send({ libraryId: vega.id, bookKey: 'v1:openlibrary:OL1W' });
+  assert.equal(missRes.status, 200);
+  assert.equal(missRes.body.answer, 'found');
+  assert.equal(liveCalls.length, 1, 'DB miss must fall back to live OPAC check');
 });
 

@@ -7,6 +7,7 @@ import ISBN from 'isbn3';
 import { kohaCatalogOrigin } from './kohaOrigin.js';
 import { firstIsbn } from './catalogMarkup.js';
 import { cleanTitle, cleanAuthor, cleanPublisher, cleanPublishedDate, cleanEdition, cleanFormat, cleanCallNumber } from './catalogText.js';
+import { sanitizeCatalogTerm } from './connectorBase.js';
 import { storesAvailability } from '../../catalog-store/policy.js';
 
 // Adapter caches keep nothing for a library whose catalog's terms forbid
@@ -287,7 +288,7 @@ export function parseExpandedKohaCatalogSearch(html, searchUrl) {
 // "the discovery india" with none. Dropping articles only widens the search;
 // every record found is still opened and matched on its own page.
 export function keywordQuery(query) {
-  const words = String(query || '').trim().split(/\s+/).filter(Boolean);
+  const words = sanitizeCatalogTerm(query).split(/\s+/).filter(Boolean);
   const kept = words.filter(word => !/^(?:the|a|an)$/i.test(word));
   return (kept.length ? kept : words).join(' ');
 }
@@ -351,12 +352,18 @@ export async function resolveCatalogRecord(library, recordId, options = {}) {
   }, { deadlineAt, shouldCache: () => keeps(library) });
 }
 
+const KOHA_DETAIL_PATHS = new Set([
+  '/cgi-bin/koha/opac-detail.pl',
+  '/cgi-bin/koha/opac-MARCdetail.pl',
+  '/cgi-bin/koha/opac-ISBDdetail.pl',
+]);
+
 function detailUrl(href, searchUrl) {
   try {
     const parsed = new URL(decode(href), searchUrl);
     const numbers = parsed.searchParams.getAll('biblionumber');
     if (parsed.protocol !== searchUrl.protocol || parsed.origin !== searchUrl.origin || parsed.username || parsed.password
-        || parsed.pathname !== '/cgi-bin/koha/opac-detail.pl' || numbers.length !== 1 || !/^\d+$/.test(numbers[0])) throw new Error();
+        || !KOHA_DETAIL_PATHS.has(parsed.pathname) || numbers.length !== 1 || !/^\d+$/.test(numbers[0])) throw new Error();
     // Reconstruct the public read, discarding unrelated query parameters.
     const result = new URL('/cgi-bin/koha/opac-detail.pl', searchUrl);
     result.searchParams.set('biblionumber', numbers[0].replace(/^0+(?=\d)/, ''));
@@ -806,14 +813,15 @@ export function parseKohaCatalogSearch(html, searchUrl, limit = 40) {
   const records = [];
   for (const summary of summaries) {
     const recordId = attrs(summary[1]).id.replace('title_summary_', '');
-    if (!/^[1-9]\d{0,11}$/.test(recordId)) return null;
+    if (!/^[1-9]\d{0,11}$/.test(recordId)) continue;
     const body = contents(markup, summary, 'div');
-    if (body === null) return null;
+    if (body === null) continue;
     const titles = [...body.matchAll(/<a\b([^>]*)>/gi)].filter((tag) => (attrs(tag[1]).class || '').split(/\s+/).includes('title'));
-    if (titles.length !== 1) return null;
+    if (titles.length !== 1) continue;
     const url = detailUrl(attrs(titles[0][1]).href, searchUrl);
     const title = catalogTitle(contents(body, titles[0], 'a'));
-    if (!title || url.searchParams.get('biblionumber') !== recordId || records.some((record) => record.recordId === recordId)) return null;
+    if (url.searchParams.get('biblionumber') !== recordId) return null;
+    if (!title || records.some((record) => record.recordId === recordId)) continue;
     const isbn13 = catalogSearchIsbn(markup, recordId, title);
     const format = materialType(body);
     // The row's own record address (the title link, rebuilt on this catalog's
@@ -899,7 +907,16 @@ export async function librarySearch(library, term) {
   const title = recordTitle(page);
   if (!title) throw publicError('CATALOG_UNRECOGNIZED', 'Koha did not show this catalog record');
   const format = materialType(page);
-  return [{ recordId, title, authors: catalogAuthors(page), ...(format ? { format } : {}), catalogUrl: record.toString(), catalogLinkKind: 'record' }];
+  const isbnFields = [...page.matchAll(/<span\b([^>]*)>/gi)].filter((tag) => {
+    const a = attrs(tag[1]);
+    const classes = (a.class || '').split(/\s+/);
+    return a.property === 'isbn' || classes.includes('isbn');
+  });
+  const isbns = [...new Set(isbnFields.flatMap((tag) => {
+    const inner = contents(page, tag, 'span') || '';
+    return (text(inner).match(/\b(?:97[89](?:[\s-]*\d){10}|\d(?:[\s-]*\d){8}[\s-]*[\dXx])\b/g) || []).map(validateAndNormalize).filter(Boolean);
+  }))];
+  return [{ recordId, title, authors: catalogAuthors(page), ...(isbns[0] ? { isbn13: isbns[0] } : {}), ...(isbns.length > 1 ? { isbns } : {}), ...(format ? { format } : {}), catalogUrl: record.toString(), catalogLinkKind: 'record' }];
 }
 
 export async function resolvePublicCatalogRecord(library, recordId) {

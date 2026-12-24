@@ -42,10 +42,10 @@ test('the host list and the committed results: valid, unique hosts; every result
   // coordinator decision, 24 November 2026: the app's own check decides).
   assert.deepEqual([...new Set(hostList.hosts.map(item => item.why))].sort(), ['flagged', 'polaris-literal', 'unseen', 'wall-seen']);
   for (const item of hostList.hosts) {
-    assert.ok(['koha', 'aspen', 'polaris', 'tlc', 'apollo'].includes(item.family), item.host);
+    assert.ok(['koha', 'aspen', 'polaris', 'tlc', 'apollo', 'evergreen'].includes(item.family), item.host);
     if (item.why === 'polaris-literal') assert.equal(item.family, 'polaris', item.host);
     if (item.family === 'polaris') assert.ok(['polaris-literal', 'unseen'].includes(item.why), item.host);
-    if (item.family === 'tlc' || item.family === 'apollo') assert.equal(item.why, 'unseen', item.host);
+    if (item.family === 'tlc' || item.family === 'apollo' || item.family === 'evergreen') assert.equal(item.why, 'unseen', item.host);
     if (item.why === 'wall-seen') assert.equal(item.family, 'aspen', item.host);
   }
   // A Polaris host whose robots.txt blocks the lowercase /polaris/ too is class D, never on the list (research item 2).
@@ -256,17 +256,19 @@ test('the member-list and catalog-link items: valid, and every waiting US librar
     assert.equal([entry.sharedCatalog && read.has(entry.sharedCatalog), homes.has(id), skipped.has(id)].filter(Boolean).length, 1, id);
   }
   const waitingIds = new Set(usListed.waiting.map(waiting => waiting.id));
+  const removedIds = new Set(usListed.removed.map(item => item.id));
   for (const item of hostList.skipped.catalogLinks) assert.ok(waitingIds.has(item.libraryId), item.libraryId);
-  // A homepage read either left its library waiting, or its homepage linked the entry's own catalog host and
-  // tools/directory/front-page-proposals.mjs moved it to connected, with the read kept as its evidence.
+  // A homepage read left its library waiting, confirmed it to connected (with the read kept as its evidence), or
+  // showed it migrated to an unsupported catalog (removed).
   for (const item of links) {
     const confirmed = usListed.connected.includes(item.libraryId) && /^the library's own homepage/.test(byId.get(item.libraryId).evidence.catalog.confirmedBy || '');
-    assert.ok(waitingIds.has(item.libraryId) || confirmed, item.libraryId);
+    assert.ok(waitingIds.has(item.libraryId) || confirmed || removedIds.has(item.libraryId), item.libraryId);
   }
   for (const item of links) assert.equal(item.catalogHost, new URL(byId.get(item.libraryId).baseUrl || byId.get(item.libraryId).catalogUrl).hostname, item.libraryId);
-  // The production run of 24 November 2026 read every host, member list and catalog link once: nothing is pending.
+  // 13 newly queued hosts (6 waiting TLC hosts + 7 statewide Evergreen OpenSRF origins) await production MyBookshelf/1.0 probing;
+  // every member list and catalog link has a committed result.
   const pending = pendingFrontPageWork();
-  assert.deepEqual([pending.hosts.length, pending.memberLists.length, pending.catalogLinks.length], [0, 0, 0]);
+  assert.deepEqual([pending.hosts.length, pending.memberLists.length, pending.catalogLinks.length], [13, 0, 0]);
   assert.throws(() => memberListItems({ memberLists: [{ id: 'x', catalog: 'X', family: 'aspen', url: 'http://x.example.org/', state: 'NY', source: 's' }] }), /invalid/);
   assert.throws(() => catalogLinkItems({ catalogLinks: [{ libraryId: 'koha:x', url: 'https://x.example.org/#a', source: 's' }] }), /invalid/);
 });

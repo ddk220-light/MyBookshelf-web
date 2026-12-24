@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { publicApi, PublicApiError, type ContactDetails } from '../../api';
 import { trackEvent } from '../../googleTag';
+import { useMessages } from '../../i18n';
 import { ContactFields, emailIsUsable } from '../contact/ContactFields';
 import { TickGlyph } from '../home/homeIcons';
 import { requestableText } from './requestableText';
@@ -23,6 +24,7 @@ export function RequestLibraryForm({ initialText, onCancel, onDone }: {
   onDone: () => void;
 }) {
   const id = useId();
+  const m = useMessages();
   const [text, setText] = useState(initialText);
   const [contact, setContact] = useState<ContactDetails>({});
   const [status, setStatus] = useState<Status>('idle');
@@ -59,32 +61,32 @@ export function RequestLibraryForm({ initialText, onCancel, onDone }: {
 
   if (status === 'sent') return <div className="library-request-form library-request-sent">
     <div role="status">
-      <p className="library-requested"><TickGlyph size={20} />Request sent. Thank you.</p>
-      <p className="library-request-intro">We have your request for “{sentText}”. We add libraries whose catalogs can be searched online, most requested first.
-        {contact.email?.trim() ? ' We will write to you when it is added.' : ''}</p>
+      <p className="library-requested"><TickGlyph size={20} />{m.request.sent}</p>
+      <p className="library-request-intro">{m.request.sentLine(sentText)}
+        {contact.email?.trim() ? m.request.willWrite : ''}</p>
     </div>
-    <button ref={done} type="button" className="home-button" onClick={onDone}>Done</button>
+    <button ref={done} type="button" className="home-button" onClick={onDone}>{m.common.done}</button>
   </div>;
 
   return <form className="library-request-form" noValidate onSubmit={event => { void send(event); }}>
-    <p className="library-request-intro">Tell us which library you use. We add libraries whose catalogs can be searched online, most requested first.</p>
+    <p className="library-request-intro">{m.request.intro}</p>
     <div className="form-field">
-      <label htmlFor={id + '-library'}>Library name and city</label>
+      <label htmlFor={id + '-library'}>{m.request.libraryField}</label>
       <input id={id + '-library'} autoComplete="off" spellCheck={false} maxLength={80} value={text} disabled={status === 'sending'}
         aria-invalid={textError || undefined} aria-describedby={textError ? id + '-library-error' : undefined}
         onChange={event => { setText(event.target.value); if (status !== 'sending') setStatus('idle'); }} />
-      {textError && <small className="form-field-error" id={id + '-library-error'}>Type the library’s name and city, without an email, phone number or link.</small>}
+      {textError && <small className="form-field-error" id={id + '-library-error'}>{m.request.libraryError}</small>}
     </div>
     <ContactFields value={contact} disabled={status === 'sending'} emailError={emailError}
-      intro="Leave your details and we will write when the library is added. Both are optional. We delete them after 90 days."
+      intro={m.request.contactIntro}
       onChange={next => { setContact(next); if (status !== 'sending') setStatus('idle'); }} />
-    {status === 'failed' && <p className="library-line" role="alert">Couldn’t send. Try again.</p>}
-    {status === 'limited' && <p className="library-line" role="alert">Too many requests. Try again later.</p>}
-    {status === 'refused' && <p className="library-line" role="alert">Couldn’t send this. Check the library name and the email.</p>}
+    {status === 'failed' && <p className="library-line" role="alert">{m.request.failed}</p>}
+    {status === 'limited' && <p className="library-line" role="alert">{m.request.limited}</p>}
+    {status === 'refused' && <p className="library-line" role="alert">{m.request.refused}</p>}
     <button type="submit" className="home-button library-request-send" disabled={status === 'sending'} aria-busy={status === 'sending' || undefined}>
-      {status === 'sending' ? 'Sending…' : 'Send request'}
+      {status === 'sending' ? m.request.sending : m.request.send}
     </button>
-    <button type="button" className="home-text-button library-request-cancel" onClick={onCancel}>Cancel</button>
-    <p className="form-footnote">Nothing is sent until you press Send request. See our <a href="/privacy" target="_blank" rel="noreferrer">privacy policy</a>.</p>
+    <button type="button" className="home-text-button library-request-cancel" onClick={onCancel}>{m.common.cancel}</button>
+    <p className="form-footnote">{m.request.footnoteBefore}<a href="/privacy" target="_blank" rel="noreferrer">{m.request.footnoteLink}</a>{m.request.footnoteAfter}</p>
   </form>;
 }

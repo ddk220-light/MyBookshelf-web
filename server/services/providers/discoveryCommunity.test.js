@@ -174,7 +174,7 @@ test('NMMC uses its public CSRF cookie and a fresh anonymous session on every re
 
 test('RMRL decodes public JSON records without executing scripts or claiming borrowing status', () => {
   const records = parseRmrl(fixture('rmrl.html'), library('rmrl'), 'India');
-  assert.equal(records.length, 10);
+  assert.equal(records.length, 20);
   assert.match(records[0].title, /Guide to health/);
   assert.equal(records[0].observation.outcome, 'in_catalog');
   assert.equal(records[0].recordId, replayId('India', '232'));
@@ -193,7 +193,7 @@ test('Shodhak distinguishes in-circulation and available cards and rejects a loa
 
 test('Rajkot checks the actual selected branch and recognizes the public server zero alert', () => {
   const books = parseRmc(fixture('rmc-positive.html'), library('rmc', '1'), 'Wings of Fire');
-  assert.equal(books.length, 10);
+  assert.equal(books.length, 24);
   assert.equal(books[0].observation.outcome, 'in_catalog');
   assert.deepEqual(parseRmc(fixture('rmc-zero.html'), library('rmc', '4'), 'Wings of Fire'), []);
   assert.throws(() => parseRmc(fixture('rmc-positive.html'), library('rmc', '4'), 'Wings of Fire'), { code: 'CATALOG_HOLDING_UNCONFIRMED' });
@@ -227,7 +227,7 @@ test('Sindhi archive physical ownership is checked independently of global searc
 
 test('PMB parses a scoped search but requires individual branch-owned copies for availability', () => {
   const selected = library('pmb', '12');
-  assert.equal(parsePmbSearch(fixture('pmb-search.html'), selected).length, 10);
+  assert.equal(parsePmbSearch(fixture('pmb-search.html'), selected).length, 15);
   const book = parsePmbRecord(fixture('pmb-record.html'), selected, '94918');
   assert.equal(book.isbn, '9782091805009');
   assert.equal(book.observation.outcome, 'none_available');
@@ -364,7 +364,9 @@ test('record-owned matching ISBN is exact; a title zero is always inconclusive f
 
 test('opaque replay identifiers are bounded and canonical, and never carry a URL or a session token', () => {
   const query = boundedQuery('ગુજરાતી '.repeat(50)), id = replayId(query, '123');
-  assert.ok(id.length <= 180); assert.equal(parseReplayId(id).query, query);
+  assert.ok(id.length <= 180);
+  assert.ok(Buffer.byteLength(query) <= 240 && Buffer.byteLength(query) > 72);
+  assert.ok(query.startsWith(parseReplayId(id).query) && parseReplayId(id).query.length >= 10);
   assert.throws(() => parseReplayId(`r1_${Buffer.from('[ "Wings", "123" ]').toString('base64url')}`));
   assert.throws(() => replayId('Wings', 'https://other.example'));
   assert.throws(() => parseReplayId('https://other.example'));

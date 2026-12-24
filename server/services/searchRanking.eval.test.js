@@ -12,11 +12,10 @@ import { evaluateGolden, formatTable, loadGolden, listResponseFiles, summarize, 
 // Measured on these fixtures (52 searches) with the title-only ranking of
 // d62916cee, before popularity, source order and author intent were used.
 const BASELINE = { top1: 37, top3: 41 };
-// Achieved by the blended ranking; raise these when the ranking improves.
-// Not first: "harry poter" (Goblet of Fire, matched strictly through a
-// Latvian edition title "Poters", stays above the spelling pass's
-// Philosopher's Stone).
-const REQUIRED = { top1: 51, top3: 52 };
+// Achieved by the 4-tier ranking (including the plural-stem foreign-alias
+// guard that now lifts Philosopher's Stone above Goblet of Fire for
+// "harry poter").
+const REQUIRED = { top1: 52, top3: 52 };
 
 test('fixture keys ignore the field list; trimming keeps query-related names; packing round-trips', () => {
   assert.equal(requestKey('/search.json?q=dune&fields=key,title&limit=40'), requestKey('/search.json?limit=40&fields=key&q=dune'));

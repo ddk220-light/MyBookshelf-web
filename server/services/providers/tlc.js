@@ -1,4 +1,4 @@
-import { cachedTask, catalogOperation, request, DEFAULT_TIMEOUT_MS } from './http.js';
+import { cachedTask, catalogOperation, networkCode, request, DEFAULT_TIMEOUT_MS } from './http.js';
 import { publicCatalogOrigin } from './publicCatalogOrigin.js';
 import { storesAvailability } from '../../catalog-store/policy.js';
 
@@ -60,7 +60,11 @@ function catalogError(code, message) {
 function requestFailure(error) {
   if (/^CATALOG_/.test(error?.code || '')) return error;
   const code = error?.name === 'AbortError' || /timeout|deadline/i.test(error?.message || '') ? 'CATALOG_TIMEOUT' : 'CATALOG_UNAVAILABLE';
-  return Object.assign(catalogError(code, 'The TLC catalog could not complete the search'), { cause: error });
+  // The network's own code (ECONNREFUSED, ENOTFOUND, UND_ERR_SOCKET...), from
+  // however deep fetch wrapped it, for the failure log
+  // (catalog-lookup/outcome.js errorCodeFor: CATALOG_UNAVAILABLE:<code>).
+  const network = networkCode(error);
+  return Object.assign(catalogError(code, 'The TLC catalog could not complete the search'), { cause: !network || network === error.code ? error : Object.assign(new Error(error.message, { cause: error }), { name: error.name, code: network }) });
 }
 
 /** The catalog origin, configuration and branch limit of a directory entry; throws when the entry is not usable. */
@@ -85,8 +89,12 @@ export function searchTerm(term) {
   return String(term || '').replace(/[\\+!():^[\]"{}~*?|&/<>=]/g, ' ').replace(/(^|\s)-+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
 }
 
-/** The request body of the one search. */
-export function searchBody(term, branches = []) {
+/** The request body of the one search. LS2 PAC rejects unknown fields with HTTP 400. */
+export function searchBody(term, branches = [], product = null) {
+  if (product === 'ls2pac') {
+    return { searchTerm: searchTerm(term), hitsPerPage: HITS_PER_PAGE, startIndex: 0, sortCriteria: 'Relevancy', facetFilters: [],
+      branchFilters: [...branches], audienceCharacteristicsFilters: [], addToHistory: false };
+  }
   return { searchTerm: searchTerm(term), hitsPerPage: HITS_PER_PAGE, startIndex: 0, sortCriteria: 'Relevancy', facetFilters: [],
     branchFilters: [...branches], dbCodes: [], searchedFromKids: false, frbrSearch: false };
 }
@@ -150,9 +158,12 @@ async function search(library, site, term, deadlineAt) {
   const url = `${site.origin}/search`;
   let response;
   try {
+    const product = library.tlcProduct || null;
+    const headers = { Accept: 'application/json', 'Content-Type': 'application/json', 'Ls2pac-config-type': 'pac', 'Ls2pac-config-name': site.config,
+      ...(product === 'ls2pac' ? { Origin: site.origin, Referer: `${site.origin}/` } : {}) };
     response = await request(url, { method: 'POST', deadlineAt, retries: 0, redirect: 'manual', maxResponseBytes: MAX_RESPONSE_BYTES,
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'Ls2pac-config-type': 'pac', 'Ls2pac-config-name': site.config },
-      body: JSON.stringify(searchBody(term, site.branches)) });
+      headers,
+      body: JSON.stringify(searchBody(term, site.branches, product)) });
   } catch (error) {
     throw requestFailure(error);
   }
@@ -161,8 +172,10 @@ async function search(library, site, term, deadlineAt) {
   }
   // A catalog that moved is never followed: the failure is logged with its
   // reason (unavailable), and the directory entry is reviewed.
-  if (response.status >= 300 && response.status < 400) throw catalogError('CATALOG_UNAVAILABLE', 'The TLC catalog moved to another address');
-  if (!response.ok) throw catalogError('CATALOG_UNAVAILABLE', `The TLC catalog answered HTTP ${response.status}`);
+  // What the catalog answered (`cause.code`: REDIRECT, HTTP_500...) is for
+  // the failure log only; the reader's answer is the same.
+  if (response.status >= 300 && response.status < 400) throw Object.assign(catalogError('CATALOG_UNAVAILABLE', 'The TLC catalog moved to another address'), { cause: { code: 'REDIRECT' } });
+  if (!response.ok) throw Object.assign(catalogError('CATALOG_UNAVAILABLE', `The TLC catalog answered HTTP ${response.status}`), { cause: { code: `HTTP_${response.status}` } });
   let json;
   try { json = JSON.parse(response.text); } catch { throw catalogError('CATALOG_UNRECOGNIZED', 'The TLC catalog did not answer with JSON'); }
   return parseTlcSearch(json, site, { product: library.tlcProduct || null, configInLinks: library.tlcConfigInLinks === true });

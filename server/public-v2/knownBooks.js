@@ -39,23 +39,37 @@ const text = (value, maximum) => {
   return result ? result.slice(0, maximum) : null;
 };
 
+const COVER_ID = /^\d{1,12}$/;
+const coverIdOf = value => {
+  const raw = value == null ? '' : String(value).trim();
+  return COVER_ID.test(raw) ? raw : null;
+};
+
 /**
- * The table of known books, bookKey -> { bookKey, workId, title, authors },
+ * The table of known books, bookKey -> { bookKey, workId, title, authors, coverId, description },
  * from the shelf details (`shelfBooks`, keyed by book key) and then each list
- * of `{ bookKey, title, author }` in order. An entry without a work key or a
+ * of `{ bookKey, title, author, coverId }` in order. An entry without a work key or a
  * title is left out.
  */
 export function knownBookTable({ shelfBooks = {}, lists = [] } = {}) {
   const table = new Map();
-  const add = (bookKey, title, authors) => {
+  const add = (bookKey, title, authors, coverId = null, description = null) => {
     const workId = WORK_KEY.exec(typeof bookKey === 'string' ? bookKey : '')?.[1];
     const name = text(title, 500);
     if (!workId || !name || table.has(bookKey)) return;
-    table.set(bookKey, Object.freeze({ bookKey, workId, title: name,
-      authors: Object.freeze(authors.map(author => text(author, 240)).filter(Boolean).slice(0, 20)) }));
+    table.set(bookKey, Object.freeze({
+      bookKey, workId, title: name,
+      authors: Object.freeze(authors.map(author => text(author, 240)).filter(Boolean).slice(0, 20)),
+      coverId: coverIdOf(coverId),
+      description: text(description, 400),
+    }));
   };
-  for (const [bookKey, details] of Object.entries(shelfBooks || {})) add(bookKey, details?.title, Array.isArray(details?.authors) ? details.authors : []);
-  for (const list of lists) for (const book of list?.books || []) add(book?.bookKey, book?.title, [book?.author]);
+  for (const [bookKey, details] of Object.entries(shelfBooks || {})) {
+    add(bookKey, details?.title, Array.isArray(details?.authors) ? details.authors : [], details?.coverId, details?.description);
+  }
+  for (const list of lists) {
+    for (const book of list?.books || []) add(book?.bookKey, book?.title, [book?.author], book?.coverId, null);
+  }
   return table;
 }
 
@@ -68,4 +82,18 @@ const KNOWN = knownBookTable({ shelfBooks: shelves.books, lists: [usList, shelfP
 export function knownBook(bookKey, table = KNOWN) {
   const book = table.get(bookKey);
   return book ? { bookKey: book.bookKey, title: book.title, authors: [...book.authors], workId: book.workId } : null;
+}
+
+/** Preview details (including Open Library cover URL when known) for Open Graph cards. */
+export function knownBookPreview(bookKey, table = KNOWN) {
+  const book = table.get(bookKey);
+  if (!book) return null;
+  return {
+    bookKey: book.bookKey,
+    title: book.title,
+    authors: [...book.authors],
+    workId: book.workId,
+    ...(book.coverId ? { coverUrl: `https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg` } : {}),
+    ...(book.description ? { description: book.description } : {}),
+  };
 }

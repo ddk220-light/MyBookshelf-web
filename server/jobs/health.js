@@ -40,11 +40,12 @@ export function createAccountHealthMiddleware({ env = process.env } = {}) {
       ).rows[0];
       if (!role || role.rolsuper || role.rolbypassrls || role.owns_jobs)
         return unavailable();
-      // The job runs hourly; three hours allows two missed runs before the
-      // six-hourly monitor fails.
+      // The job runs once a month, on the 1st (vercel.json). The longest gap
+      // between runs is 31 days, so 32 days fails the monitor when a monthly
+      // run fails or is missed.
       const health = (
         await pool.query(
-          `SELECT last_succeeded>=now()-interval '3 hours' AS fresh FROM account_job_health WHERE name='account-maintenance'`,
+          `SELECT last_succeeded>=now()-interval '32 days' AS fresh FROM account_job_health WHERE name='account-maintenance'`,
         )
       ).rows[0];
       if (!health?.fresh) return unavailable();

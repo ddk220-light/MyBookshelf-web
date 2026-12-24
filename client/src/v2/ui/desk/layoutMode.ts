@@ -39,7 +39,7 @@ export const ACCOUNT_ENTRY_PATH = /^\/app\/account\/(sign-in|sign-up|verify|magi
  * password and Delete screens, Report a problem, Privacy, Terms, About and the
  * account forms.
  */
-const SLOT_PAGE = /^\/app\/(books\/[^/]+|report|privacy|terms|about|settings\/account(?:\/(?:email|password|delete))?|account\/[a-z-]+)$/;
+const SLOT_PAGE = /^\/app\/(books\/[^/]+(?:\/reviews)?|reviews|report|privacy|terms|about|help|settings\/account(?:\/(?:email|password|delete))?|account\/[a-z-]+)$/;
 
 export function isSlotPath(pathname: string): boolean {
   return SLOT_PAGE.test(pathname);

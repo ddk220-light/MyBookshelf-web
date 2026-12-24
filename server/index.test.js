@@ -47,7 +47,7 @@ test('local entrypoint starts from the server workspace and serves the bundled c
   const health = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(3000) });
   assert.equal(health.status, 200);
   assert.equal((await health.json()).status, 'ok');
-  const result = await fetch(`${base}/api/v2/libraries/search`, {
+  const result = await fetch(`${base}/api/v2/libraries/discover`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ query: 'Chennai' }),

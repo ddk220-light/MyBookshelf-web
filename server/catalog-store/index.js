@@ -1,18 +1,22 @@
 import { readCatalogStoreConfig } from './config.js';
 import { createCatalogDatabase, withTimeout } from './pool.js';
 import { createPgAnswerStore } from './holdings.js';
+import { createPgPopularHoldingsReader, withPopularHoldingsFallback } from './popularHoldings.js';
 import { createPgHealthRecord } from './health.js';
 import { createPgHostGate, createMemoryHostGate } from './hostGate.js';
 import { createUsageLog } from './usageLog.js';
 import { createCheckBudget } from './checkBudget.js';
 import { createSubmissions } from './requests.js';
 import { createCatalogPolicy } from './policy.js';
+import { createBookAlerts, readBookAlertConfig } from './alerts.js';
+import { createReviewStore } from './reviews.js';
 import { waitUntil } from './waitUntil.js';
 import { createMemoryAnswerStore, createMemoryHealthRecord } from '../services/catalog-lookup/record.js';
 
 // The catalog store (plan 3.6): stored answers, the health record, the
-// cross-instance host gate, the anonymous operational log, submissions and the
-// book-check request budget.
+// cross-instance host gate, the anonymous operational log, submissions, the
+// book-check request budget and book alerts (alerts.js; off unless
+// BOOK_ALERTS=on and the database, its bucket secret and mail are set).
 // Separate infrastructure from the account database, with its own roles;
 // `/api/v2` stays cookie-free and never touches account data.
 //
@@ -48,6 +52,8 @@ export function createCatalogStore({ env = process.env, config = readCatalogStor
   db = undefined, defer = waitUntil, usageSink = null } = {}) {
   const database = db !== undefined ? db : config.storeEnabled ? createCatalogDatabase(config.databaseUrl) : null;
   const memoryGate = createMemoryHostGate();
+  const popularHoldings = database ? createPgPopularHoldingsReader(database, { policyFor: policy.policyFor }) : null;
+  const reviews = createReviewStore({ db: database, env, secret: config.bucketSecret });
   return Object.freeze({
     durable: Boolean(database),
     status: createStoreStatus(database),
@@ -55,13 +61,19 @@ export function createCatalogStore({ env = process.env, config = readCatalogStor
     policyFor: policy.policyFor,
     policy,
     defer,
-    answers: database ? createPgAnswerStore(database) : createMemoryAnswerStore(),
+    popularHoldings,
+    answers: database ? withPopularHoldingsFallback(createPgAnswerStore(database), popularHoldings, policy.policyFor) : createMemoryAnswerStore(),
     health: database ? createPgHealthRecord(database) : createMemoryHealthRecord(),
     hostGate: database ? createPgHostGate(database, { fallback: memoryGate }) : memoryGate,
     usage: createUsageLog({ enabled: config.usageLogEnabled, db: database, sink: usageSink, defer }),
     // The tap endpoint's budget per library and per client (checkBudget.js).
     checkBudget: createCheckBudget({ db: database, secret: config.bucketSecret }),
+    // The same for a search's marking run (POST /holdings/search), counted apart.
+    marksBudget: createCheckBudget({ db: database, secret: config.bucketSecret, scope: 'marks' }),
     submissions: createSubmissions({ db: database, secret: config.bucketSecret, defer }),
-    close: async () => { await database?.end?.(); },
+    reviews,
+    alerts: createBookAlerts({ db: database, policyFor: policy.policyFor, defer,
+      config: readBookAlertConfig(env, { durable: Boolean(database), bucketSecret: config.bucketSecret }) }),
+    close: async () => { reviews.close?.(); await database?.end?.(); },
   });
 }

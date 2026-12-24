@@ -1,0 +1,75 @@
+/* Indic languages in the app (html lang="ta" / "hi" / "te" / "bn" / "mr"). No
+   web font: the system's Tamil, Devanagari, Telugu and Bengali fonts draw the
+   text. The Latin type keeps its faces (book titles, library names and
+   MyBookshelf stay in Latin). Italic, tracking and capitals are Latin devices:
+   Indic scripts have none, and letter-spacing breaks their joined letters.
+   Taller lines keep vowel signs above and below the letters from being clipped. */
+:lang(ta), :lang(hi), :lang(te), :lang(bn), :lang(mr) {
+  --indic-line: 1.5;
+}
+
+html:is(:lang(ta), :lang(hi), :lang(te), :lang(bn), :lang(mr)) body {
+  line-height: var(--indic-line);
+}
+
+html:is(:lang(ta), :lang(hi), :lang(te), :lang(bn), :lang(mr)) :is(h1, h2, h3) {
+  line-height: 1.35;
+}
+
+html:is(:lang(ta), :lang(hi), :lang(te), :lang(bn), :lang(mr)) * {
+  letter-spacing: normal !important;
+  text-transform: none !important;
+}
+
+html:is(:lang(ta), :lang(hi), :lang(te), :lang(bn), :lang(mr)) :is(em, i, .suggested-label, .home-library-caption, .library-current-label, .cover-answer, .review-quote, .review-rated-only) {
+  font-style: normal;
+}
+
+/* Indic labels run longer than English: let text buttons wrap instead of clipping. */
+html:is(:lang(ta), :lang(hi), :lang(te), :lang(bn), :lang(mr)) :is(.home-button, .home-text-button, .desk-link, .light-toggle button) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+html:is(:lang(ta), :lang(hi), :lang(te), :lang(bn), :lang(mr)) .light-toggle button {
+  height: auto;
+  padding-block: 6px;
+  line-height: 1.3;
+}
+
+/* The language switcher takes the Reading light toggle's look (home.css
+   .light-toggle: 3 columns, so 6 languages lay out in a crisp 3 × 2 grid),
+   and follows Daylight, Lamplight and Ink. */
+.one-shelf-frame .language-row {
+  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+  text-align: center;
+}
+
+.one-shelf-frame .language-row p {
+  margin: 0;
+  color: var(--reader-secondary);
+  font-size: .9375rem;
+}
+
+.one-shelf-frame .language-switch button + button {
+  border-left: 0;
+}
+
+.one-shelf-frame .language-switch button:not(:nth-child(3n + 1)) {
+  border-left: 1px solid var(--control-line);
+}
+
+.one-shelf-frame .language-switch button:nth-child(n + 4) {
+  border-top: 1px solid var(--control-line);
+}
+
+.one-shelf-frame .language-switch button:is([lang='ta'], [lang='hi'], [lang='te'], [lang='bn'], [lang='mr']) {
+  font-size: .9375rem;
+}
+
+.one-shelf-frame .english-only {
+  color: var(--reader-secondary);
+  font-size: .875rem;
+}

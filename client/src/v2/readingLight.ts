@@ -8,9 +8,18 @@ export const APPEARANCE_STORAGE_KEY = 'mybookshelf.appearance.v1';
 // this module writes; a rename must not silently orphan the clear.
 export const READING_LIGHT_STORAGE_KEY = 'mybookshelf.anonymous-web.reading-light';
 
+export function systemPrefersDark(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && Boolean(window.matchMedia('(prefers-color-scheme: dark)')?.matches);
+}
+
+export function resolveReadingLight(preference: ReadingLightPreference): ReadingLight {
+  if (preference !== 'system') return preference;
+  return systemPrefersDark() ? 'lamplight' : 'daylight';
+}
+
 export function readReadingLight(storage: StorageLike | null = browserStorage()): ReadingLight {
-  const preference = readReadingLightPreference(storage);
-  return preference === 'system' ? 'daylight' : preference;
+  return resolveReadingLight(readReadingLightPreference(storage));
 }
 
 export function readReadingLightPreference(storage: StorageLike | null = browserStorage()): ReadingLightPreference {

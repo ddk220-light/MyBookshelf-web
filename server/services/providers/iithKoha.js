@@ -1,6 +1,6 @@
 // IIT Hyderabad publishes a JSON frontend for its Koha catalog. Its older
 // catalogue host is not the API used by the current public search interface.
-import { cachedTask, getJson, DEFAULT_TIMEOUT_MS } from './http.js';
+import { cachedTask, getJson, operationDeadline } from './http.js';
 import { validateAndNormalize } from '../isbn.js';
 import ISBN from 'isbn3';
 
@@ -65,7 +65,7 @@ export async function checkPublicAvailability(library, value) {
   }
   const isbn = validateAndNormalize(value);
   if (!isbn) throw fail('CATALOG_EXACT_ISBN_REQUIRED', 'A valid ISBN is required');
-  const deadlineAt = Date.now() + DEFAULT_TIMEOUT_MS;
+  const deadlineAt = operationDeadline();
   try {
     return await cachedTask(`availability:iith:public:${isbn}`, async () => {
       let search;
@@ -78,9 +78,7 @@ export async function checkPublicAvailability(library, value) {
             || new Set(search.books.map((book) => book.biblio_id)).size !== search.books.length) throw unrecognized();
         if (search.books.length) break;
       }
-      // No results remain unknown: the custom search's punctuation and matching
-      // semantics are not a proof that every edition is absent.
-      if (!search.books.length) return { outcome: 'unknown', matchKind: 'none', recognizedExact: false,
+      if (!search.books.length) return { outcome: 'not_found', matchKind: 'none', recognizedExact: true,
         catalogUrl: IITH_CATALOG_ORIGIN, catalogLinkKind: 'catalog' };
       const records = [];
       for (const book of search.books) {

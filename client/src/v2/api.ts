@@ -1,4 +1,4 @@
-import type { Availability, PublicBook, PublicLibrary, PublicLibraryPage, LibraryDiscovery } from './types';
+import type { PublicBook, PublicLibrary, PublicLibraryPage, LibraryAreas, LibraryDiscovery } from './types';
 import type { ContentSourceStatus } from './contentTypes';
 
 type ApiErrorBody = { error?: { code?: string; message?: string } };
@@ -25,12 +25,13 @@ export class PublicApiError extends Error {
 const NDJSON = 'application/x-ndjson';
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;
 const isAbortError = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
+const apiCredentials = (): RequestCredentials => (import.meta.env.VITE_DEPLOYMENT_ENV === 'preview' ? 'same-origin' : 'omit');
 
 async function send(path: string, body: Record<string, unknown>, signal?: AbortSignal, stream = false): Promise<Response> {
   try {
     return await fetch(`/api/v2${path}`, {
       method: 'POST',
-      credentials: import.meta.env.VITE_DEPLOYMENT_ENV === 'preview' ? 'same-origin' : 'omit',
+      credentials: apiCredentials(),
       headers: { 'Content-Type': 'application/json', ...stream ? { Accept: NDJSON } : {} },
       body: JSON.stringify(body),
       signal,
@@ -39,6 +40,22 @@ async function send(path: string, body: Record<string, unknown>, signal?: AbortS
     if (isAbortError(error)) throw error;
     throw new PublicApiError({ code: 'NETWORK_ERROR', message: 'Unable to reach the catalog service.' });
   }
+}
+
+export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v2${path}`, {
+      method: 'GET',
+      credentials: apiCredentials(),
+      signal,
+    });
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    throw new PublicApiError({ code: 'NETWORK_ERROR', message: 'Unable to reach the catalog service.' });
+  }
+  if (!response.ok) throw await failure(response);
+  return await response.json().catch(() => ({})) as T;
 }
 
 async function failure(response: Response): Promise<PublicApiError> {
@@ -109,11 +126,6 @@ export const HOLDINGS_LOOKUP_LIMIT = 100;
 
 export const publicApi = Object.freeze({
 
-  async searchLibraries(query: string): Promise<PublicLibrary[]> {
-    const data = await post<{ libraries: PublicLibrary[] }>('/libraries/search', { query, limit: 25 });
-    return data.libraries;
-  },
-
   async resolveLibrary(libraryId: string): Promise<PublicLibrary> {
     const data = await post<{ library: PublicLibrary }>('/libraries/resolve', { libraryId });
     return data.library;
@@ -124,12 +136,24 @@ export const publicApi = Object.freeze({
     return data.library;
   },
 
-  async browseLibraries(country: string, region: string, offset = 0): Promise<PublicLibraryPage> {
-    return post('/libraries/browse', { country, region, offset, limit: 25 });
-  },
-
-  async searchBooks(query: string, signal?: AbortSignal, libraryId?: string, offset?: number): Promise<{ kind: 'exact'; book: PublicBook } | { kind: 'candidates'; candidates: PublicBook[]; nextOffset?: number | null; partial?: boolean; catalog?: { libraryId: string; name: string; hasMore: boolean }; catalogUnavailable?: boolean; catalogSearchUrl?: string }> {
-    return post('/books/search', { query, ...(libraryId ? { libraryId } : {}), ...(offset !== undefined ? { offset } : {}) }, signal);
+  async searchBooks(
+    input: string | { query?: string; filters?: import('./types').BookSearchFilters; preferredLibraryId?: string },
+    signal?: AbortSignal,
+    libraryId?: string,
+    offset?: number,
+  ): Promise<{ kind: 'exact'; book: PublicBook } | { kind: 'candidates'; candidates: PublicBook[]; nextOffset?: number | null; partial?: boolean; closestOnly?: boolean; catalog?: { libraryId: string; name: string; hasMore: boolean }; catalogUnavailable?: boolean; catalogSearchUrl?: string }> {
+    const payload = typeof input === 'string'
+      ? { query: input }
+      : {
+          ...(input.query ? { query: input.query } : {}),
+          ...(input.filters?.title ? { title: input.filters.title } : {}),
+          ...(input.filters?.author ? { author: input.filters.author } : {}),
+          ...(input.filters?.isbn ? { isbn: input.filters.isbn } : {}),
+          ...(input.filters?.subject ? { subject: input.filters.subject } : {}),
+          ...(input.filters?.language ? { language: input.filters.language } : {}),
+          ...(input.preferredLibraryId ? { preferredLibraryId: input.preferredLibraryId } : {}),
+        };
+    return post('/books/search', { ...payload, ...(libraryId ? { libraryId } : {}), ...(offset !== undefined ? { offset } : {}) }, signal);
   },
   async enrichBook(bookKey: string, signal?: AbortSignal): Promise<PublicBook> {
     const result = await post<{ book: PublicBook }>('/books/enrich', { bookKey }, signal);
@@ -140,6 +164,10 @@ export const publicApi = Object.freeze({
     return post('/libraries/discover', { ...filters, limit: 25 }, signal);
   },
 
+  async discoverAreas(filters: { country?: string; region?: string } = {}, signal?: AbortSignal): Promise<LibraryAreas> {
+    return post('/libraries/areas', filters, signal);
+  },
+
   /** A library catalog record is read only for its own library, which must be the chosen one. */
   async resolveBook(bookKey: string, libraryId?: string | null): Promise<PublicBook> {
     const catalog = bookKey.startsWith('v1:catalog:') && libraryId && bookKey.startsWith('v1:catalog:' + libraryId + ':');
@@ -147,14 +175,14 @@ export const publicApi = Object.freeze({
     return data.book;
   },
 
-  async availability(libraryId: string, bookKey: string, options?: { editionScope: 'work' | 'exact'; language?: string }): Promise<Availability> {
-    return post('/availability', { libraryId, bookKey, ...options });
-  },
-
   // One-shelf (plan 3.5): stored answers only, no catalog request. At most
   // HOLDINGS_LOOKUP_LIMIT books per call. Anything other than "found" or
   // "not_found" is dropped.
-  async holdingsLookup(libraryId: string, books: Array<{ bookKey: string; isbn13?: string }>, signal?: AbortSignal): Promise<Record<string, 'found' | 'not_found'>> {
+  async holdingsLookup(
+    libraryId: string,
+    books: Array<{ bookKey: string; isbn13?: string; workId?: string; title?: string }>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, 'found' | 'not_found'>> {
     const data = await post<{ answers?: unknown }>('/holdings/lookup', { libraryId, books: books.slice(0, HOLDINGS_LOOKUP_LIMIT) }, signal);
     const answers: Record<string, 'found' | 'not_found'> = {};
     if (data.answers && typeof data.answers === 'object' && !Array.isArray(data.answers))
@@ -169,14 +197,40 @@ export const publicApi = Object.freeze({
   // `reason` (why a check could not answer) is kept only for "unknown" and
   // "unconfirmed", and only when it is one the app knows.
   async holdingsCheck(libraryId: string, bookKey: string, signal?: AbortSignal): Promise<HoldingsCheck> {
-    const data = await post<{ answer?: unknown; reason?: unknown; catalogUrl?: unknown; catalogLinkKind?: unknown; matches?: unknown }>('/holdings/check', { libraryId, bookKey }, signal);
+    const data = await post<{ answer?: unknown; reason?: unknown; catalogUrl?: unknown; catalogLinkKind?: unknown; matches?: unknown; alert?: unknown }>('/holdings/check', { libraryId, bookKey }, signal);
     const answer = data.answer === 'found' || data.answer === 'not_found' || data.answer === 'unconfirmed' ? data.answer : 'unknown';
     const reason = (answer === 'unknown' || answer === 'unconfirmed') && (CHECK_REASONS as readonly unknown[]).includes(data.reason) ? data.reason as CheckReason : undefined;
     const catalogUrl = webLink(data.catalogUrl);
     const catalogLinkKind = data.catalogLinkKind;
     const matches = answer === 'found' ? catalogMatches(data.matches) : [];
     return { answer, ...(reason ? { reason } : {}), ...(catalogUrl ? { catalogUrl } : {}), ...(catalogUrl && (catalogLinkKind === 'record' || catalogLinkKind === 'search' || catalogLinkKind === 'catalog') ? { catalogLinkKind } : {}),
-      ...(matches.length ? { matches } : {}) };
+      ...(matches.length ? { matches } : {}), ...(answer === 'not_found' && data.alert === true ? { alert: true as const } : {}) };
+  },
+
+  // Book alert by email (remember-us plan, pick 1). The address goes only in
+  // this request body: never in an address, the browser's storage or an event.
+  // 'sent' also when the server sent nothing new (it never says whether an
+  // address already has an alert).
+  async bookAlert(input: { email: string; libraryId: string; bookKey: string }): Promise<'sent'> {
+    await post<unknown>('/alerts', { email: input.email, libraryId: input.libraryId, bookKey: input.bookKey });
+    return 'sent';
+  },
+  /** Which book and library a confirm link is for; reads only, switches nothing on. */
+  async previewBookAlert(token: string): Promise<{ status: 'pending' | 'confirmed'; title: string; library: string } | { status: 'expired' }> {
+    const data = await post<{ status?: unknown; title?: unknown; library?: unknown }>('/alerts/preview', { token });
+    return (data.status === 'pending' || data.status === 'confirmed') && typeof data.title === 'string' && typeof data.library === 'string'
+      ? { status: data.status, title: data.title, library: data.library } : { status: 'expired' };
+  },
+  /** The confirm page's "Yes, send me this alert" press, with the link's token (read from the page address after "#"). */
+  async confirmBookAlert(token: string): Promise<{ status: 'confirmed'; title: string; library: string } | { status: 'expired' }> {
+    const data = await post<{ status?: unknown; title?: unknown; library?: unknown }>('/alerts/confirm', { token });
+    return data.status === 'confirmed' && typeof data.title === 'string' && typeof data.library === 'string'
+      ? { status: 'confirmed', title: data.title, library: data.library } : { status: 'expired' };
+  },
+  /** A stop link's token: one alert, or every alert of the address. */
+  async stopBookAlert(token: string): Promise<{ scope: 'one' | 'all' }> {
+    const data = await post<{ scope?: unknown }>('/alerts/stop', { token });
+    return { scope: data.scope === 'all' ? 'all' : 'one' };
   },
 
   // One-shelf background check for search results (plan 5.7): NDJSON lines
@@ -209,6 +263,7 @@ export const publicApi = Object.freeze({
           unchecked: askedKeys(event.unchecked),
           notFound: askedKeys(event.notFound).filter(key => !found.has(key) && !couldNotCheck.includes(key)),
           couldntCheck: couldNotCheck,
+          ...(event.skipped === true ? { skipped: true } : {}),
         };
       }
     });
@@ -223,20 +278,30 @@ export const publicApi = Object.freeze({
   // No cookies are sent outside preview. suggestions/serverSource.ts reads the
   // answer defensively; `partial` marks a list the server cut short.
   async relatedSuggestions(bookKey: string, signal?: AbortSignal): Promise<{ books: unknown[]; partial: boolean }> {
-    let response: Response;
+    const data = await get<{ books?: unknown; partial?: unknown }>('/suggestions/related?' + new URLSearchParams({ book: bookKey }), signal);
+    return { books: Array.isArray(data.books) ? data.books : [], partial: data.partial === true || !Array.isArray(data.books) };
+  },
+
+  // Library-backed popular suggestions: top popular readable books verified
+  // in `libraryId`'s harvested catalog DB (zero live catalog requests, empty
+  // for live-only or unharvested libraries). Fails open to `{ books: [] }`.
+  async librarySuggestions(libraryId: string, signal?: AbortSignal): Promise<{ books: unknown[] }> {
     try {
-      response = await fetch('/api/v2/suggestions/related?' + new URLSearchParams({ book: bookKey }), {
-        method: 'GET',
-        credentials: import.meta.env.VITE_DEPLOYMENT_ENV === 'preview' ? 'same-origin' : 'omit',
-        signal,
-      });
+      const data = await get<{ books?: unknown }>('/suggestions/library?' + new URLSearchParams({ libraryId }), signal);
+      return { books: Array.isArray(data.books) ? data.books : [] };
     } catch (error) {
       if (isAbortError(error)) throw error;
-      throw new PublicApiError({ code: 'NETWORK_ERROR', message: 'Unable to reach the catalog service.' });
+      return { books: [] };
     }
-    if (!response.ok) throw await failure(response);
-    const data = await response.json().catch(() => ({})) as { books?: unknown; partial?: unknown };
-    return { books: Array.isArray(data.books) ? data.books : [], partial: data.partial === true || !Array.isArray(data.books) };
+  },
+
+  async suggestionSeed(signal?: AbortSignal): Promise<string | null> {
+    try {
+      const data = await get<{ country?: unknown }>('/suggestions/seed', signal);
+      return data.country === 'US' || data.country === 'IN' ? data.country : null;
+    } catch {
+      return null;
+    }
   },
 
   // A suggestion opened or saved: counted in the anonymous log, nothing else.
@@ -285,7 +350,9 @@ export type CatalogMatch = { title: string; author?: string; url?: string };
 export const MAX_CATALOG_MATCHES = 10;
 export type HoldingsCheck = { answer: 'found' | 'not_found' | 'unconfirmed' | 'unknown'; reason?: CheckReason; catalogUrl?: string; catalogLinkKind?: 'record' | 'search' | 'catalog';
   /** A found answer's matching catalog rows, at most ten, best match first (the ISBN row, then the book's author's rows, then the exact title, ...). */
-  matches?: CatalogMatch[] };
+  matches?: CatalogMatch[];
+  /** Under a "not found" answer: the reader may ask for a book alert by email (the server's switch and the library's rules allow it). */
+  alert?: true };
 
 function catalogMatches(input: unknown): CatalogMatch[] {
   if (!Array.isArray(input)) return [];
@@ -297,7 +364,7 @@ function catalogMatches(input: unknown): CatalogMatch[] {
     return [{ title: title.trim().slice(0, 300), ...(typeof author === 'string' && author.trim() ? { author: author.trim().slice(0, 300) } : {}), ...(link ? { url: link } : {}) }];
   });
 }
-type HoldingsSearchDone = { unchecked: string[]; notFound: string[]; couldntCheck: string[] };
+type HoldingsSearchDone = { unchecked: string[]; notFound: string[]; couldntCheck: string[]; /** No check ran at all (background checks are off for this library). */ skipped?: boolean };
 
 /** POST /suggestions/events (server validation.js parseSuggestionEvent): work and ISBN keys only. */
 export type SuggestionEvent = { event: 'opened' | 'saved'; bookKey: string };

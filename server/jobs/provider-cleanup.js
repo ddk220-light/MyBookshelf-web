@@ -30,7 +30,9 @@ export async function enqueueProviderCleanup(
       payload: encryptMail({ refreshToken, accessToken }, config.jobSecret),
       status: "queued",
       availableAt: now,
-      expiresAt: new Date(now.getTime() + 30 * 86400000),
+      // 35 days: the monthly job's longest gap is 31 days, so a revocation
+      // queued just after one run is still tried at the next.
+      expiresAt: new Date(now.getTime() + 35 * 86400000),
       attempts: 0,
       createdAt: now,
     },

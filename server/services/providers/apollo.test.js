@@ -125,10 +125,10 @@ test('a record is the library\'s when its own holdings list owns it or its outsi
   assert.deepEqual([formatTier(libby('Libby', '')), libby('Libby', '').format], [1, 'Libby']);
   assert.deepEqual([formatTier(libby('Libby Audiobook', 'Audiobook')), libby('Libby Audiobook', 'Audiobook').formatKind], [1, undefined]);
   assert.equal(formatTier(libby('Libby Magazine', 'Magazine')), 2);
-  // Only records the app cannot read as this library's (none its own, none an outside provider's): couldn't check, never
-  // not found (pre-release review, 24 November 2026: a holdings list in another shape must not turn every search into absence).
-  assert.throws(() => parseApolloResults(xml(row(1, '<ol id="0" o="0" t="0" b="1"></ol>')), site), { code: 'CATALOG_UNRECOGNIZED' });
-  assert.throws(() => parseApolloResults(xml(row(2, '<ol id="42" o="1" t="1" b="9"></ol>')), site), { code: 'CATALOG_UNRECOGNIZED' });
+  // Records with recognized <ol> holdings markup that belong only to non-owned
+  // ILL partners return [] (clean miss); unrecognized holdings markup still fails.
+  assert.deepEqual(parseApolloResults(xml(row(1, '<ol id="0" o="0" t="0" b="1"></ol>')), site), []);
+  assert.deepEqual(parseApolloResults(xml(row(2, '<ol id="42" o="1" t="1" b="9"></ol>')), site), []);
   assert.throws(() => parseApolloResults(xml(row(3, '<holdings owned="yes"></holdings>')), site), { code: 'CATALOG_UNRECOGNIZED' });
 });
 
@@ -153,9 +153,9 @@ test('no hits is not found; an answer the app cannot read is never "not found"',
   serve([page(), answer('<root></root>')]);
   await coded(librarySearch(lawton, 'Lessons in Chemistry'), 'CATALOG_UNRECOGNIZED');
   clearApolloVersions();
-  const pageOnly = serve([page('<html><head><title>Catalog</title></head><body></body></html>')]);
+  const pageOnly = serve([page('<html><head><title>Catalog</title></head><body></body></html>'), setup()]);
   await coded(librarySearch(lawton, 'Lessons in Chemistry'), 'CATALOG_UNRECOGNIZED');
-  assert.equal(pageOnly.length, 1);
+  assert.equal(pageOnly.length, 2);
 });
 
 test('the catalog version is read from the script the catalog page names, kept for a day, and read again when a kept one gets an unreadable answer', async () => {
@@ -164,12 +164,12 @@ test('the catalog version is read from the script the catalog page names, kept f
   assert.equal(versionOf(fixture('apollo-js-min-excerpt.js')), '2026-01-16.01');
   assert.equal(versionOf('var x={version:"9"}; this.version=\'1\''), null);
   assert.equal(versionOf('function ApolloCatalog(a){"use strict";var that=this;this.version=\'bad value!\';'), null);
-  // A script not seen before is read once, for its version.
+  // A script not seen before is read once, for its version (on cold start, /catalog/ and search_setup run concurrently).
   const next = 'js-min_00000000000000000000000000000000000000000000000000000000000000aa.js';
   const script = fixture('apollo-js-min-excerpt.js').replace('2026-01-16.01', '2027-03-01.02');
-  let calls = serve([page(pageWith(next)), answer(script, { type: 'text/javascript' }), setup(), answer(fixture('lawton-live-lessons-in-chemistry.xml'))]);
+  let calls = serve([page(pageWith(next)), setup(), answer(script, { type: 'text/javascript' }), answer(fixture('lawton-live-lessons-in-chemistry.xml'))]);
   assert.equal((await librarySearch(lawton, 'Lessons in Chemistry')).length, 28);
-  assert.equal(calls[1].url, `https://lawton.biblionix.com/catalog/optimized/${next}`);
+  assert.ok(calls.some(call => call.url === `https://lawton.biblionix.com/catalog/optimized/${next}`));
   assert.match(calls[3].options.body, /"catalog_version":"2027-03-01\.02"/);
   // Another host naming the same script: its page only.
   calls = serve([page(pageWith(next)), setup(), answer(fixture('clearlake-live-no-hits.xml'))]);
@@ -225,7 +225,10 @@ test('walls, refusals, moves and server errors are "couldn\'t check", at any ste
     answers[step] = failure;
     const calls = serve(answers);
     await coded(librarySearch(lawton, 'Lessons in Chemistry'), code);
-    assert.equal(calls.length, step + 1, `${code} at ${step}`);
+    // On cold start, step 0 (/catalog/) and step 1 (search_setup) dispatch concurrently via Promise.all;
+    // perform_search (step 2) never runs if either fails.
+    const expectedCalls = step < 2 ? 2 : 3;
+    assert.equal(calls.length, expectedCalls, `${code} at ${step}`);
   }
   await coded(librarySearch(lawton, '!!! ()'), 'CATALOG_QUERY_UNSUPPORTED');
 });

@@ -4,11 +4,7 @@ import { emptyState } from '../localState';
 import type { AccountSession } from "../auth/AccountSessionProvider";
 import {
   setReaderIdentityScope,
-  cacheAvailability,
-  readCachedAvailability,
-  rememberBookLookup,
-  LOOKUP_PREFERENCES_KEY,
-  AVAILABILITY_CACHE_KEY,
+  readReaderPreferences,
   writeReaderPreferences,
   READER_PREFERENCES_KEY,
 } from "../readerState";
@@ -135,32 +131,21 @@ describe("private reading repository", () => {
     expect(localStorage.length).toBe(0);
     repo.dispose();
   });
-  it("keeps account lookup/library/availability data in memory and clears it on switch", () => {
+  it("keeps account library preferences in memory and clears them on switch", () => {
     setReaderIdentityScope("account-a");
     writeReaderPreferences({
       selectedLibrary: { id: "private-library", name: "Private library" },
       shelfSort: "title",
     });
-    rememberBookLookup("private-book", { editionScope: "exact" });
-    cacheAvailability("private-library", "private-book", undefined, {
-      outcome: "unknown",
-      lookupKind: "exact_isbn",
-      matchKind: null,
-      freshness: "none",
-      attemptedAt: new Date().toISOString(),
-    });
-    expect(localStorage.getItem(LOOKUP_PREFERENCES_KEY)).toBeNull();
-    expect(localStorage.getItem(AVAILABILITY_CACHE_KEY)).toBeNull();
     expect(localStorage.getItem(READER_PREFERENCES_KEY)).not.toContain(
       "Private",
     );
-    expect(
-      readCachedAvailability("private-library", "private-book"),
-    ).not.toBeNull();
+    expect(readReaderPreferences().selectedLibrary).toEqual({
+      id: "private-library",
+      name: "Private library",
+    });
     setReaderIdentityScope("account-b");
-    expect(
-      readCachedAvailability("private-library", "private-book"),
-    ).toBeNull();
+    expect(readReaderPreferences().selectedLibrary).toBeUndefined();
   });
 });
 

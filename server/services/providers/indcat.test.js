@@ -157,6 +157,22 @@ test('a rejected IndCat session token is replaced once with a fresh search page'
   assert.equal(fresh.posts.length, 1);
 });
 
+test('an HTTP 200 expired-session page triggers one fresh IndCat session retry', async () => {
+  indcatSite();
+  await searchCatalog(ANDH, 'Malgudi days');
+  let postCount = 0;
+  const log = indcatSite({
+    searchFor: () => {
+      postCount++;
+      return postCount === 1 ? '<html><body><h1>Session expired</h1></body></html>' : andhSearch;
+    },
+  });
+  const records = await searchCatalog(ANDH, 'Wings of Fire');
+  assert.equal(records.length, 3);
+  assert.equal(log.scope, 1, 'expired HTTP 200 response refreshes the session once');
+  assert.equal(log.posts.length, 2);
+});
+
 test('IndCat record pages prove any ISBN in their ISBN row or MARC 020 $a, never a cancelled $z', () => {
   const html = andhRecord.replace('|a81-7371-146-1</td></tr>',
     '|a81-7371-146-1</td></tr><tr ><td style="padding: 3px;">020</td><td style="padding: 3px;">__</td><td style="padding: 3px;">|a9788173715181|q(pbk.)|z9780000000002</td></tr>');

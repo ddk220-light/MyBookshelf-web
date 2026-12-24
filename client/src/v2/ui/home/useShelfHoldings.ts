@@ -79,7 +79,13 @@ export function useShelfHoldings(libraryId: string | null, books: readonly Recen
       const keys = new Set(batch.map(book => book.bookKey));
       const flight = { seen, keys };
       inFlight.current.add(flight);
-      publicApi.holdingsLookup(libraryId, batch.map(book => ({ bookKey: book.bookKey, ...(book.isbn13 ? { isbn13: book.isbn13 } : {}) })), signal)
+      const includeTitle = batch.length <= 40;
+      publicApi.holdingsLookup(libraryId, batch.map(book => ({
+        bookKey: book.bookKey,
+        ...(book.isbn13 ? { isbn13: book.isbn13 } : {}),
+        ...(typeof book.workId === 'string' && /^OL\d+W$/.test(book.workId) ? { workId: book.workId } : {}),
+        ...(includeTitle && book.title?.trim() ? { title: book.title.trim().slice(0, 120) } : {}),
+      })), signal)
         .then(answers => store.set(libraryId, Object.fromEntries(Object.entries(answers).filter(([bookKey]) => keys.has(bookKey)))))
         .catch(() => { /* No answer: no badge. Asked again on the next visit. */ })
         .finally(() => { inFlight.current.delete(flight); });

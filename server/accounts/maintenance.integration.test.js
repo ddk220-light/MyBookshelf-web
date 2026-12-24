@@ -72,14 +72,14 @@ test(
       "absent successful run is unavailable",
     );
     await isolated.query(
-      "INSERT INTO account_job_health(name,last_started,last_succeeded) VALUES('account-maintenance',now(),now()-interval '3 hours 1 minute')",
+      "INSERT INTO account_job_health(name,last_started,last_succeeded) VALUES('account-maintenance',now(),now()-interval '32 days 1 minute')",
     );
     assert.equal(
       (await request(monitored).get(healthPath)).status,
       503,
       "stale worker is unavailable",
     );
-    await isolated.query("UPDATE account_job_health SET last_succeeded=now()-interval '2 hours 59 minutes'");
+    await isolated.query("UPDATE account_job_health SET last_succeeded=now()-interval '31 days 23 hours'");
     const ready = await request(monitored).get(healthPath);
     assert.equal(ready.status, 200);
     assert.deepEqual(ready.body, { status: "ready" });

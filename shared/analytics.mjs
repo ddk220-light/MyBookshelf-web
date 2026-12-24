@@ -31,7 +31,7 @@ export function scrubAnalyticsUrl(value) {
   // root, "/"), then the old addresses that now redirect to the shelf.
   // A redirect replaces the address before the next view.
   var known = ['/app', '/app/shelf', '/app/settings/account', '/app/settings/account/more',
-    '/app/report', '/app/privacy', '/app/terms', '/app/about',
+    '/app/reviews', '/app/report', '/app/privacy', '/app/terms', '/app/about',
     '/app/search', '/app/libraries', '/app/settings'];
   if (/^\/app\/books(?:\/|$)/.test(path)) path = '/app/books/[book]';
   else if (/^\/app\/read(?:\/|$)/.test(path)) path = '/app/read/[item]';

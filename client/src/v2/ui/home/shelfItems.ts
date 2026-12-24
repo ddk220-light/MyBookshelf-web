@@ -3,6 +3,7 @@
 import type { BookNavigation } from '../../bookNavigation';
 import type { SavedContent } from '../../contentTypes';
 import type { HoldingsStore } from '../../holdings';
+import { currentMessages, type Messages } from '../../i18n';
 import type { SuggestedBook } from '../../suggestions/pickSuggestions';
 import type { PublicBook, RecentBook } from '../../types';
 
@@ -92,8 +93,7 @@ export function shelfEntries(savedBooks: readonly RecentBook[], savedContent: re
  * saved, ", in <library>" when the chosen library has the book and, last,
  * ", suggested" for a shelf suggestion (its fade is not the only signal).
  */
-export function entryLabel(entry: Pick<ShelfEntry, 'title' | 'authors' | 'suggested'>, libraryName?: string | null, mine = false, status?: string): string {
+export function entryLabel(entry: Pick<ShelfEntry, 'title' | 'authors' | 'suggested'>, libraryName?: string | null, mine = false, status?: string, m: Messages = currentMessages()): string {
   const author = entry.authors.filter(Boolean).join(', ');
-  return entry.title + (author ? ' by ' + author : '') + (mine ? ', on my reading shelf' : '') + (libraryName ? ', in ' + libraryName : status ? ', ' + status : '')
-    + (entry.suggested ? ', suggested' : '');
+  return m.shelf.entryLabel({ title: entry.title, author, mine, library: libraryName, status, suggested: Boolean(entry.suggested) });
 }

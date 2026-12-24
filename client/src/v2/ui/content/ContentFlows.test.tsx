@@ -11,7 +11,6 @@ import { ContentDetail } from './ContentDetailPage';
 import { ContentSearchPage } from './ContentSearchPage';
 import { HomeScreen } from '../home/HomeScreen';
 import { OneShelfRoot } from '../../OneShelfRoot';
-import { AlsoFree } from './AlsoFree';
 
 const item:ContentItem={key:'fcd:v1:europepmc:MED:123',kind:'article',title:'Synthetic flow fixture',contributors:[{name:'Fixture Author',role:'author'}],
   identifiers:[],languages:['en'],subjects:[],access:'free_full_text',relations:[],
@@ -208,18 +207,6 @@ it('wide-index daily limit keeps specialist results and avoids provider branding
   mount(<ContentSearchPage scope="papers"/>,'/app/search?scope=papers&q=quota-fixture');
   expect(await screen.findByRole('heading',{name:'Wide paper search is at today’s limit'})).toBeInTheDocument();
   expect(screen.getByRole('heading',{name:item.title})).toBeInTheDocument();expect(screen.queryByText(/OpenAlex/)).not.toBeInTheDocument();
-});
-
-it('library free-edition cards require exact evidence and fail quietly when it is absent',async()=>{
-  const locate=vi.spyOn(contentApi,'locate').mockResolvedValue([{...item,match:{scheme:'isbn13',value:'9780140328721'}}]);
-  const first=mount(<AlsoFree book={{...legacyBook,isbn13:'9780140328721'}}/>);
-  expect(await screen.findByRole('heading',{name:'Also free to read'})).toBeInTheDocument();
-  expect(screen.getByText('The source offers a related book. It may be a different edition.')).toBeInTheDocument();first.unmount();
-  locate.mockResolvedValue([{...item,match:{scheme:'isbn13',value:'9780142410363'}}]);
-  const second=mount(<AlsoFree book={{...legacyBook,isbn13:'9780140328721'}}/>);
-  await waitFor(()=>expect(locate).toHaveBeenCalledTimes(2));expect(screen.queryByRole('heading',{name:'Also free to read'})).not.toBeInTheDocument();second.unmount();
-  locate.mockRejectedValue(new Error('offline'));mount(<AlsoFree book={{...legacyBook,isbn13:'9780140328721'}}/>);
-  await waitFor(()=>expect(locate).toHaveBeenCalledTimes(3));expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 it('keeps free source accounts searchable in their own labelled group and discloses the reader condition',async()=>{

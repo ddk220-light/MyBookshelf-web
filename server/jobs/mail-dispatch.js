@@ -27,9 +27,13 @@ const ready = (config) =>
       config.jobSecret.length >= 32,
   );
 
+const DEFAULT_RETRY_DELAYS_MS = [3000, 8000];
+
 export function createMailDispatcher({
   transport,
   defer = waitUntil,
+  retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   createPool = async (url) => {
     const { Pool } = await import("pg");
     const pool = new Pool({
@@ -73,13 +77,28 @@ export function createMailDispatcher({
   async function deliver(ids, config) {
     try {
       const current = await workerPool(config.workerDatabaseURL);
-      for (const jobId of ids)
-        await runMailBatch(current, config, {
+      for (const jobId of ids) {
+        let outcome = await runMailBatch(current, config, {
           transport,
           jobId,
           limit: 1,
           cleanup: false,
         });
+        // Retry transient provider errors inside the same waitUntil task while
+        // the worker DB is already awake (keeps Idempotency-Key and avoids
+        // waiting for the monthly cron while short-lived links expire).
+        for (const delayMs of retryDelaysMs) {
+          if (!outcome?.failed) break;
+          if (delayMs > 0) await sleep(delayMs);
+          outcome = await runMailBatch(current, config, {
+            transport,
+            jobId,
+            limit: 1,
+            cleanup: false,
+            ignoreAvailableAt: true,
+          });
+        }
+      }
     } catch {
       /* Left queued for the scheduled job; no details are logged. */
     }

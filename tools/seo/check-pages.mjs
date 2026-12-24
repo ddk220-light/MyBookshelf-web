@@ -15,7 +15,7 @@
 // structured data lists them. California was first; every state follows the
 // same rule.
 import { createHash } from 'node:crypto';
-import { coverUrl, libraryBookPath, placeOf, localityOf, fit, shelfTitle, DESCRIPTION_MAX } from './shelf-pages.mjs';
+import { coverUrl, libraryBookPath, placeOf, localityOf, fit, TITLE_MAX, DESCRIPTION_MAX } from './shelf-pages.mjs';
 
 // The books on each page: ten of the US list, chosen per library (bookMix).
 export const CHECK_BOOKS = 10;
@@ -44,15 +44,16 @@ const mixRank = (id, book) => createHash('sha256').update(`${id}\n${book.bookKey
  * order. It depends only on the library's ID and the list: the same library
  * always gets the same ten, and no other library's books change it. Adding
  * a book to the list changes only the pages where the new book ranks among
- * their ten.
+ * their ten. `groups` and `most` default to the US list's; the India pages
+ * (tools/seo/india-pages.mjs) pass their own.
  */
-export function bookMix(id, books, size = CHECK_BOOKS) {
+export function bookMix(id, books, size = CHECK_BOOKS, { groups: spread = BOOK_GROUPS, most = GROUP_MOST } = {}) {
   if (!id) throw Error('bookMix needs a library ID');
   const order = books.map(book => ({ book, at: mixRank(id, book) })).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map(item => item.book);
   const chosen = new Set(), authors = new Set(), groups = new Map();
-  const fits = (book, most = GROUP_MOST) => !chosen.has(book) && !authors.has(authorKey(book.author)) && (groups.get(book.group) || 0) < most;
+  const fits = (book, limit = most) => !chosen.has(book) && !authors.has(authorKey(book.author)) && (groups.get(book.group) || 0) < limit;
   const take = book => { chosen.add(book); authors.add(authorKey(book.author)); groups.set(book.group, (groups.get(book.group) || 0) + 1); };
-  for (const group of BOOK_GROUPS) {
+  for (const group of spread) {
     const book = order.find(item => item.group === group && fits(item));
     if (book && chosen.size < size) take(book);
   }
@@ -159,22 +160,72 @@ export function checkPublication({ entries, toPublic, manifest, pages, pool, rem
   return { libraries, books, states, date: libraries.map(row => row.lastmod).sort().at(-1) || null };
 }
 
-// The name and its city (unless the name says it), as the shelf pages do.
-export const checkTitle = library => shelfTitle(library);
+// High-CTR US title: "<Library>, <City>: Catalog & Book Search" (unless the name already includes the city).
+export function checkTitle(library) {
+  const city = library.city && !library.name.toLowerCase().includes(library.city.toLowerCase()) ? `${library.name}, ${library.city}` : library.name;
+  return fit([
+    `${city}: Catalog & Book Search`,
+    `${city}: Book Search`,
+    `${library.name}: Catalog & Book Search`,
+    `${library.name}: Book Search`,
+    city,
+    library.name,
+  ], TITLE_MAX);
+}
 const the = library => (/^the\s/i.test(library.name) ? '' : 'the ');
 /** The generated summary for a page without a reviewed guide: facts only. */
 export function checkSummary(library) {
   const place = placeOf(library);
-  return `${library.name}${place ? ` in ${place}` : ''}: check whether its catalog lists popular books, live when you tap, or find any book with a free book search.`;
+  return `${library.name}${place ? ` in ${place}` : ''}: search its catalog for any book, or tap popular books below to check live. Free, independent, no sign-up needed.`;
 }
 export function checkDescription(library) {
   const place = placeOf(library), at = place ? ` (${place})` : '';
   return fit([
-    `Book search for ${the(library)}${library.name} catalog${at}: check popular books live when you tap, or find any book and see whether the library has it.`,
-    `Book search for ${the(library)}${library.name} catalog${at}: check popular books live when you tap. Free and independent.`,
-    `${library.name}${at}: check popular books in its catalog, live when you tap. Free and independent.`,
-    `${library.name}: check popular books in its catalog, live when you tap.`,
+    `Check if ${the(library)}${library.name}${at} has your book. Free online catalog search by title, author, or ISBN — check popular books live when you tap.`,
+    `Check if ${the(library)}${library.name}${at} has your book. Free online catalog search — check popular books live when you tap.`,
+    `${library.name}${at}: free catalog and book search. Check popular books live when you tap.`,
+    `${library.name}: free catalog and book search, live when you tap.`,
   ], DESCRIPTION_MAX);
+}
+
+// What a page says when its library's catalog does not let the app check
+// (English only, as the rest of the section). An Indian page spells it
+// "catalogue", through the page's own catalogueSpelling (build-pages.mjs).
+// What the page's words about tapping "Check" become, in place, when the
+// page gives way to its links (`data-off` on each `data-check-intro`; the
+// script swaps the words and hides nothing, so no book moves). About as long
+// as the words they replace.
+export const OFF_WORDS = Object.freeze({
+  intro: 'MyBookshelf can’t check this library’s catalog for you right now, so each book has a link to search the library’s own catalog yourself. Nothing was checked for this page.',
+  note: 'The link searches the library’s own catalog for the book’s title, so a result can be another edition. A catalog listing is not a copy count, a due date or a shelf location.',
+  canCheck: 'MyBookshelf can’t check this library’s catalog for you right now. Use the link under each book on this page to search the library’s own catalog.',
+});
+export const CHECK_OFF_NOTE = 'We can’t check this library’s catalog for you right now. Use the link under each book.';
+export const OWN_SEARCH_TEXT = 'Search for this book in the library’s catalog ↗';
+export const OWN_CATALOG_TEXT = 'Open the library’s catalog ↗';
+const webUrl = value => {
+  try {
+    const url = new URL(String(value));
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url : null;
+  } catch { return null; }
+};
+
+/**
+ * A row's link to the library's own catalog: `{ href, search }`. `href` is the
+ * catalog's front page (the library's own catalog address, or the handoff's
+ * own page of that catalog where it has no search: an e-Granthalaya member's
+ * page); `search` a search for this book, or null where the catalog has no
+ * address for one. Null for a library with no catalog address. The handoff's
+ * link is used only on the origin of the library's own catalog address.
+ */
+export function ownCatalogLink(row, book, ownSearch = null) {
+  const home = webUrl(row?.library?.catalogUrl);
+  if (!home) return null;
+  const handoff = typeof ownSearch === 'function' ? ownSearch(row, book) : null;
+  const url = webUrl(handoff?.catalogUrl);
+  // A search kept in the address's fragment cannot be carried without it: the front page.
+  if (!url || url.origin !== home.origin || (handoff.catalogLinkKind === 'search' && url.hash)) return { href: home.href, search: null };
+  return handoff.catalogLinkKind === 'search' ? { href: home.href, search: url.pathname.slice(1) + url.search } : { href: url.href, search: null };
 }
 
 /**
@@ -185,15 +236,47 @@ export function checkDescription(library) {
  * goes in the row's answer box, empty until a tap. `stored`: whether the
  * catalog's answers may be kept (catalog-store/policy.js); when not, the
  * section says no answer is kept. A catalog with a Crawl-delay
- * (`row.checkAll` false) gets no "Check all" button.
+ * (`row.checkAll` false) gets no "Check all" button. `audience` and `heading`
+ * say whose list the books come from (the India pages: "widely read in
+ * India"); `bookPath(bookKey)` gives a book's own /books page, if it has one,
+ * and its title links there.
+ *
+ * Each row also carries a link to the library's own catalog, hidden like the
+ * button (`data-own-search`), and the section a note (`data-check-off`): the
+ * script shows them, and hides the buttons, when this library's catalog does
+ * not let the app check (GET /api/v2/libraries/check-status, or the first
+ * such answer on the page), so a reader is never left with buttons that
+ * cannot work. `ownSearch(row, book)` gives the link (build-pages.mjs: the
+ * app's own handoff, server/public-v2/catalog-handoff.js, for the book's
+ * title and author, never an ISBN): a search for the book where the catalog
+ * has an address for one, else its front page. Only a link on the library's
+ * own catalog origin is used; any other falls back to the catalog's front
+ * page (ownCatalogLink).
+ *
+ * The link's `href` is always the catalog's front page: no page links a
+ * search address (no search text in any link, so no crawler is sent to
+ * search a library's catalog). The search for the book is the value of its
+ * `data-own-search` attribute, which the script makes the link's address
+ * only when it shows the link to a reader (empty where the catalog has no
+ * search address: the link stays "Open the library's catalog"). It holds
+ * the search's path and query only, never a whole address.
+ *
+ * The note comes after the list, so showing it moves no book. When the page
+ * gives way to its links, the script also changes the words about tapping
+ * "Check" in place (each `data-check-intro` to its `data-off`; "They are
+ * books to check, not books known to be in..." stays), makes the heading
+ * `data-check-heading` and "search this library's catalog", and makes each
+ * row's link to the app "Save to your shelf". `data-own-search` has no
+ * leading slash and no fragment.
  */
-export function checkSection(row, { escape, stored = false }) {
+export function checkSection(row, { escape, stored = false, audience = 'popular in US public libraries', heading = 'Popular books', bookPath = () => null, ownSearch = null }) {
   const l = row.library;
   const items = row.books.map(book => {
-    const title = escape(book.title);
-    return `<li class="check-book" data-book-key="${escape(book.bookKey)}" data-title="${title}"><img class="cover" src="${escape(coverUrl(book.coverId))}" alt="" width="72" height="108" loading="lazy" decoding="async"><div class="check-body"><p class="shelf-title">${title}</p><p class="shelf-author">${escape(book.author)}</p><div class="check-actions"><button type="button" class="button button-secondary" data-check hidden>Check at ${escape(l.name)}<span class="sr-only">: ${title}</span></button><a href="${escape(libraryBookPath(l.selectionPath, book.bookKey))}" rel="nofollow">Check in the app<span class="sr-only">: ${title}</span>&nbsp;→</a></div><div class="check-answer" data-check-answer aria-live="polite"></div></div></li>`;
+    const title = escape(book.title), page = bookPath(book.bookKey);
+    const own = ownCatalogLink(row, book, ownSearch);
+    return `<li class="check-book" data-book-key="${escape(book.bookKey)}" data-title="${title}"><img class="cover" src="${escape(coverUrl(book.coverId))}" alt="" width="72" height="108" loading="lazy" decoding="async"><div class="check-body"><p class="shelf-title">${page ? `<a href="${escape(page)}">${title}</a>` : title}</p><p class="shelf-author">${escape(book.author)}</p><div class="check-actions"><button type="button" class="button button-secondary" data-check hidden>Check<span class="sr-only">: ${title} at ${escape(l.name)}</span></button>${own ? `<a class="check-own" data-own-search="${escape(own.search || '')}" href="${escape(own.href)}" rel="nofollow" hidden>${OWN_CATALOG_TEXT}<span class="sr-only">: ${title}</span></a>` : ''}<a href="${escape(libraryBookPath(l.selectionPath, book.bookKey))}" rel="nofollow">Check in the app<span class="sr-only">: ${title}</span>&nbsp;→</a></div><div class="check-answer" data-check-answer aria-live="polite"></div></div></li>`;
   }).join('');
-  return `<section class="check-section" id="popular-books" aria-labelledby="check-heading" data-library-check data-library-id="${escape(row.id)}" data-library-country="${escape(l.country)}"><h2 id="check-heading">Popular books: check this library’s catalog</h2><p>${countName(row.books.length)} books that are popular in US public libraries. They are books to check, not books known to be in ${escape(l.name)}. When you tap “Check”, MyBookshelf searches the library’s own catalog for that book once, right then. Nothing is checked before you tap${stored ? '' : ', and no answer is kept'}.</p>${row.checkAll === false ? '' : `<div class="check-all"><button type="button" class="button" data-check-all hidden>Check all ${row.books.length}</button><span class="note" data-check-progress></span></div>`}<ul class="check-list">${items}</ul><p class="note">The check looks for the book’s title in the catalog, so a find can be another edition. A catalog listing is not a copy count, a due date or a shelf location. If the catalog doesn’t answer, MyBookshelf says it couldn’t check, never that the book isn’t there. Covers from Open Library.</p></section>`;
+  return `<section class="check-section" id="popular-books" aria-labelledby="check-heading" data-library-check data-library-id="${escape(row.id)}" data-library-country="${escape(l.country)}" data-check-heading="${escape(heading)}"><h2 id="check-heading">${escape(heading)}: check this library’s catalog</h2><p>${countName(row.books.length)} books that are ${escape(audience)}. They are books to check, not books known to be in ${escape(l.name)}. <span data-check-intro data-off="${escape(OFF_WORDS.intro)}">When you tap “Check”, MyBookshelf searches the library’s own catalog for that book once, right then. Nothing is checked before you tap${stored ? '' : ', and no answer is kept'}.</span></p>${row.checkAll === false ? '' : `<div class="check-all"><button type="button" class="button" data-check-all hidden>Check all ${row.books.length}</button><span class="note" data-check-progress></span></div>`}<ul class="check-list">${items}</ul><p class="note check-off" data-check-off hidden><span data-nosnippet>${CHECK_OFF_NOTE}</span></p><p class="note"><span data-check-intro data-off="${escape(OFF_WORDS.note)}">The check looks for the book’s title in the catalog, so a find can be another edition. A catalog listing is not a copy count, a due date or a shelf location. If the catalog doesn’t answer, MyBookshelf says it couldn’t check, never that the book isn’t there.</span> Covers from Open Library.</p></section>`;
 }
 
 /** Other pages in the same state, for a page's "More libraries" links (by name, at most eight). */

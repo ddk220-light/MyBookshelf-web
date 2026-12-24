@@ -90,6 +90,9 @@ describe('desk layout at 1440 px', () => {
     expect(await screen.findByRole('heading', { name: 'Ready to search' })).toBeInTheDocument();
     const column = screen.getByRole('complementary', { name: 'Library and account' });
     expect(within(column).getByRole('button', { name: 'Find my library' })).toBeInTheDocument();
+    // No duplicate centered library prompt on wide desktop where DeskColumn already holds Find my library.
+    expect(screen.getAllByRole('button', { name: 'Find my library' })).toHaveLength(1);
+    expect(document.querySelector('.home-library-prompt')).toBeNull();
     expect(within(column).getByRole('link', { name: 'Create account' })).toHaveAttribute('href', '/app/account/sign-up');
     expect(within(column).getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/app/privacy');
     expect(within(column).getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/app/terms');

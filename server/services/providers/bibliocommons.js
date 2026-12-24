@@ -1,7 +1,18 @@
-import { cachedTask, getJson, DEFAULT_TIMEOUT_MS } from './http.js';
+import { cachedTask, getJson, operationDeadline } from './http.js';
 import { normalizeAvailability, notFound, unknown } from './contract.js';
 import { validateAndNormalize } from '../isbn.js';
 import { storesAvailability } from '../../catalog-store/policy.js';
+import { createRefusalLatch } from './refusalLatch.js';
+import { classifyHttpFailure, createHostCoolOff, sanitizeCatalogTerm } from './connectorBase.js';
+
+const GATEWAY_HOST = 'gateway.bibliocommons.com';
+const refusals = createRefusalLatch();
+const coolOff = createHostCoolOff();
+
+export function clearBibliocommonsRefusals() {
+  refusals.clear();
+  coolOff.clear();
+}
 
 // This is intentionally the same public (no-login) catalog identity and request
 // shape as the native BiblioCommons clients. It is not a browser disguise: it
@@ -23,18 +34,32 @@ function catalogError(code, message) {
   return error;
 }
 
+function checkGatewayOpen() {
+  if (refusals.has(GATEWAY_HOST)) {
+    throw catalogError('CATALOG_PROVIDER_BLOCKED', 'BiblioCommons access was refused; this host is paused for a while');
+  }
+  coolOff.assertOpen(GATEWAY_HOST);
+}
+
 async function searchCatalog(slug, query, deadlineAt) {
-  const url = `https://gateway.bibliocommons.com/v2/libraries/${encodeURIComponent(slug)}/bibs/search?query=${encodeURIComponent(query)}&searchType=keyword`;
-  const response = await getJson(url, { deadlineAt, headers: PUBLIC_WEB_HEADERS });
-  if (!response.ok || response.unreadable) return { reachable: false, data: null };
-  return { reachable: true, data: response.json };
+  checkGatewayOpen();
+  const clean = sanitizeCatalogTerm(query);
+  const url = `https://gateway.bibliocommons.com/v2/libraries/${encodeURIComponent(slug)}/bibs/search?query=${encodeURIComponent(clean)}&searchType=keyword&pageSize=40`;
+  const response = await getJson(url, { deadlineAt, retries: 0, headers: PUBLIC_WEB_HEADERS });
+  const failure = classifyHttpFailure(response, response.text, { host: GATEWAY_HOST, latch: refusals, coolOff, label: 'BiblioCommons' });
+  if (failure) return { reachable: false, data: null, error: failure };
+  if (response.unreadable) return { reachable: false, data: null, error: catalogError('CATALOG_UNRECOGNIZED', 'BiblioCommons returned unreadable JSON') };
+  return { reachable: true, data: response.json, error: null };
 }
 
 async function getAvailability(slug, metadataId, deadlineAt) {
+  checkGatewayOpen();
   const url = `https://gateway.bibliocommons.com/v2/libraries/${encodeURIComponent(slug)}/bibs/${encodeURIComponent(metadataId)}/availability`;
-  const response = await getJson(url, { deadlineAt, headers: PUBLIC_WEB_HEADERS });
-  if (!response.ok || response.unreadable) return { reachable: false, data: null };
-  return { reachable: true, data: response.json };
+  const response = await getJson(url, { deadlineAt, retries: 0, headers: PUBLIC_WEB_HEADERS });
+  const failure = classifyHttpFailure(response, response.text, { host: GATEWAY_HOST, latch: refusals, coolOff, label: 'BiblioCommons' });
+  if (failure) return { reachable: false, data: null, error: failure };
+  if (response.unreadable) return { reachable: false, data: null, error: catalogError('CATALOG_UNRECOGNIZED', 'BiblioCommons returned unreadable JSON') };
+  return { reachable: true, data: response.json, error: null };
 }
 
 function firstCatalogMatch(data, isbn) {
@@ -69,7 +94,7 @@ function locationsFrom(data) {
 async function lookupPublicCatalog(slug, isbn, title, author, { skipEmptyTitle = false } = {}) {
   const webBase = `https://${slug}.bibliocommons.com`;
   const key = `availability:bc:${slug}:${isbn || ''}:${title || ''}:${author || ''}:${skipEmptyTitle}`;
-  const deadlineAt = Date.now() + DEFAULT_TIMEOUT_MS;
+  const deadlineAt = operationDeadline();
   try {
     return await cachedTask(key, async () => {
       const titleAuthorQuery = [title, author].filter((value) => typeof value === 'string' && value.trim()).join(' ');
@@ -77,11 +102,11 @@ async function lookupPublicCatalog(slug, isbn, title, author, { skipEmptyTitle =
       // same reachability signal rather than treating an empty title as a
       // provider outage.
       const titleAuthorSearch = skipEmptyTitle && !titleAuthorQuery
-        ? Promise.resolve({ reachable: true, data: { catalogSearch: { pagination: { count: 0 }, results: [] } } })
+        ? Promise.resolve({ reachable: true, data: { catalogSearch: { pagination: { count: 0 }, results: [] } }, error: null })
         : searchCatalog(slug, titleAuthorQuery, deadlineAt);
       const isbnSearch = isbn
         ? searchCatalog(slug, isbn, deadlineAt)
-        : Promise.resolve({ reachable: false, data: null });
+        : Promise.resolve({ reachable: false, data: null, error: null });
       const [titleAuthor, byIsbn] = await Promise.all([titleAuthorSearch, isbnSearch]);
       const isbnMatch = firstCatalogMatch(byIsbn.data, isbn);
       const titleAuthorMatch = firstCatalogMatch(titleAuthor.data);
@@ -89,7 +114,7 @@ async function lookupPublicCatalog(slug, isbn, title, author, { skipEmptyTitle =
       // Match native behavior: if the ISBN search found nothing and the
       // title/author request did not reach the catalog, this is an outage, not
       // a catalog miss.
-      if (!isbnMatch && !titleAuthor.reachable) return { kind: 'unavailable' };
+      if (!isbnMatch && !titleAuthor.reachable) return { kind: 'unavailable', error: titleAuthor.error || byIsbn.error || null };
       const match = isbnMatch || titleAuthorMatch;
       if (!match) {
         return {
@@ -112,7 +137,7 @@ async function lookupPublicCatalog(slug, isbn, title, author, { skipEmptyTitle =
         metadataId,
         matchKind: isbnMatch?.bibInfo?.briefInfo?.isbns?.some(value => validateAndNormalize(value) === validateAndNormalize(isbn)) ? 'exact_isbn' : 'possible_match',
       };
-      if (!availability.reachable || !availInfo) return { kind: 'unavailable' };
+      if (!availability.reachable || !availInfo) return { kind: 'unavailable', error: availability.error || null };
 
       const availableCopies = Number(availInfo.availableCopies) || 0;
       const totalCopies = Number(availInfo.totalCopies) || 0;
@@ -128,7 +153,7 @@ async function lookupPublicCatalog(slug, isbn, title, author, { skipEmptyTitle =
     }, { deadlineAt, shouldCache: (value) => value.kind !== 'unavailable' && keepFor(slug) });
   } catch (err) {
     console.error('BiblioCommons availability check failed:', err.message);
-    return { kind: 'unavailable' };
+    return { kind: 'unavailable', error: /^CATALOG_/.test(err?.code || '') ? err : null };
   }
 }
 
@@ -149,7 +174,7 @@ export async function checkAvailability(slug, isbn, title, author) {
 // unhelpful "catalog unrecognized" result.
 export async function checkPublicAvailability(slug, isbn, title, author) {
   const result = await lookupPublicCatalog(slug, isbn, title, author, { skipEmptyTitle: true });
-  if (result.kind === 'unavailable') throw catalogError('CATALOG_UNAVAILABLE', 'BiblioCommons did not complete the public catalog lookup');
+  if (result.kind === 'unavailable') throw result.error || catalogError('CATALOG_UNAVAILABLE', 'BiblioCommons did not complete the public catalog lookup');
   if (result.kind === 'not_found') {
     if (!result.recognizedExact) throw catalogError('CATALOG_UNRECOGNIZED', 'BiblioCommons did not provide an exact ISBN match');
     return { outcome: 'not_found', matchKind: 'none', recognizedExact: true };
@@ -173,10 +198,11 @@ export async function checkPublicAvailability(slug, isbn, title, author) {
 // 23 November 2026: books first, films and music last). The first results for
 // "the hobbit" are recordings and films, so nothing is capped here.
 function searchRows(slug, query) {
-  const deadlineAt = Date.now() + DEFAULT_TIMEOUT_MS;
+  const deadlineAt = operationDeadline();
   return cachedTask(`bc:rows:${slug}:${query}`, async () => {
     const result = await searchCatalog(slug, query, deadlineAt);
-    if (!result.reachable || !Array.isArray(result.data?.catalogSearch?.results)) throw catalogError('CATALOG_UNAVAILABLE', 'Catalog search unavailable');
+    if (!result.reachable) throw result.error || catalogError('CATALOG_UNAVAILABLE', 'Catalog search unavailable');
+    if (!Array.isArray(result.data?.catalogSearch?.results)) throw catalogError('CATALOG_UNRECOGNIZED', 'Catalog search unavailable');
     const bibs = result.data.entities?.bibs || {};
     return result.data.catalogSearch.results.flatMap(item => {
       const id = item?.representative, bib = bibs[id], info = bib?.briefInfo;
@@ -206,7 +232,7 @@ export async function login(slug, cardNumber, pin) {
   if (!apiKey) return { valid: false, reason: 'unreachable' };
   const loginUrl = `https://${slug}.bibliocommons.com/user/login?destination=%2Fuser_dashboard`;
   try {
-    const deadlineAt = Date.now() + DEFAULT_TIMEOUT_MS;
+    const deadlineAt = operationDeadline();
     const res = await getJson('https://api.firecrawl.dev/v1/scrape', {
       method: 'POST',
       deadlineAt,

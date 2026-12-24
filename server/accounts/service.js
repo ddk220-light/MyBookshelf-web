@@ -66,12 +66,17 @@ export async function createAccountService(config, { ledger=createDeletionLedger
       sendVerificationEmail: mail("verify"),
       sendResetPassword: mail("reset"),
       onExistingUserSignUp: mail("duplicate"),
-      // The log-in link (B10). Only requested for an existing, verified account.
+      // Passwordless email link (B10 + passwordless signup): works for existing
+      // verified accounts and brand-new email addresses (authUserId stays null
+      // until the reader opens the link).
       sendMagicLink: async ({ email, token }) => {
         const user = (
           await pool.query('SELECT id,email,name FROM "user" WHERE email=$1', [email])
         ).rows[0];
-        if (user) await mail("magicLink")({ user, token });
+        await mail("magicLink")({
+          user: user ?? { id: null, email, name: "Reader" },
+          token,
+        });
       },
     });
     const credentials = createCredentialActions({ auth, pool, config });

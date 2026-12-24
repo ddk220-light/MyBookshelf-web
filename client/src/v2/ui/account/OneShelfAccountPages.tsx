@@ -6,11 +6,13 @@ import { useAccountEntryPending } from '../../auth/entryReadiness';
 import { useLinkToken } from '../../auth/linkToken';
 import { useDeletionReceipt } from '../../auth/DeletionReceiptProvider';
 import { useLibrary } from '../../context';
-import { trackEvent } from '../../googleTag';
+import { firstTimeFor, signUpSource, trackEvent } from '../../googleTag';
+import { currentMessages, useMessages } from '../../i18n';
 import { TickGlyph } from '../home/homeIcons';
 import { FormAlert } from '../panel/PanelPage';
 import { AccountForm, AccountScreen } from './AccountPages';
 import { PasswordInput } from './PasswordInput';
+import { ProviderEntry } from './ProviderEntry';
 import { markSignIn } from '../../storage/guestMerge';
 
 // The account entry screens (production-ready boards CreateAccount, LogIn and
@@ -68,10 +70,10 @@ export function useAlive() {
   return alive;
 }
 
-export function failureAlert(failure: Failure | null, retry: () => void) {
-  if (failure === 'offline') return <FormAlert offline action={<button type="button" className="home-text-button" onClick={retry}>Try again</button>}>Couldn’t connect</FormAlert>;
-  if (failure === 'limited') return <FormAlert>Too many tries. Try later</FormAlert>;
-  if (failure === 'unavailable') return <FormAlert>Accounts aren’t available right now</FormAlert>;
+export function failureAlert(failure: Failure | null, retry: () => void, m = currentMessages()) {
+  if (failure === 'offline') return <FormAlert offline action={<button type="button" className="home-text-button" onClick={retry}>{m.common.tryAgain}</button>}>{m.account.couldntConnect}</FormAlert>;
+  if (failure === 'limited') return <FormAlert>{m.account.tooManyTries}</FormAlert>;
+  if (failure === 'unavailable') return <FormAlert>{m.account.unavailable}</FormAlert>;
   return null;
 }
 
@@ -93,11 +95,13 @@ export function LogInPage() {
   const [linkSentTo, setLinkSentTo] = useState('');
   const [resent, setResent] = useState(false);
   const [verifySent, setVerifySent] = useState(false);
+  const [providerError, setProviderError] = useState<string | null>(null);
   const linkForm = useRef<HTMLFormElement>(null), passwordForm = useRef<HTMLFormElement>(null);
   const emailInput = useRef<HTMLInputElement>(null);
   const typedEmail = useRef('');
   const alive = useAlive();
   const ids = { link: useId(), password: useId(), email: useId() };
+  const m = useMessages(), a = m.account;
   const typed = () => email.trim();
 
   const sendLink = async (address: string) => {
@@ -154,44 +158,46 @@ export function LogInPage() {
     } catch (failure) { if (alive.current) setError(failureOf(failure)); }
   };
 
-  if (linkSentTo) return <AccountScreen title="Check your email">
-    <p>If that address has an account, a link is on its way. Open it on this device and you are logged in.</p>
+  if (linkSentTo) return <AccountScreen title={a.checkEmail}>
+    <p>{a.linkOnWay}</p>
     <p className="account-v2-email"><strong>{linkSentTo}</strong></p>
-    <p className="account-fine">The link works once, for 15 minutes. Use the newest email.</p>
-    {failureAlert(error === 'offline' || error === 'limited' || error === 'unavailable' ? error : null, () => { void sendLink(linkSentTo); })}
-    {resent ? <Done>Link sent</Done> : <button type="button" className="home-button home-button-outline" disabled={busy === 'link'} onClick={() => { void sendLink(linkSentTo); }}>{busy === 'link' ? 'Sending…' : 'Send again'}</button>}
-    <button type="button" className="home-text-button account-v2-link" onClick={() => { setLinkSentTo(''); setResent(false); setError(null); }}>Use my password instead</button>
+    <p className="account-fine">{a.linkOnce}</p>
+    {failureAlert(error === 'offline' || error === 'limited' || error === 'unavailable' ? error : null, () => { void sendLink(linkSentTo); }, m)}
+    {resent ? <Done>{a.linkSent}</Done> : <button type="button" className="home-button home-button-outline" disabled={busy === 'link'} onClick={() => { void sendLink(linkSentTo); }}>{busy === 'link' ? a.sending : a.sendAgain}</button>}
+    <button type="button" className="home-text-button account-v2-link" onClick={() => { setLinkSentTo(''); setResent(false); setError(null); }}>{a.usePassword}</button>
   </AccountScreen>;
 
   const wrong = error === 'credentials';
-  const emailError = emailInvalid ? 'Check the email' : undefined;
-  return <AccountScreen title="Log in" busy={Boolean(busy)}>
-    <p className="account-lede">Open your reading shelf on this device.</p>
-    <form ref={linkForm} id={ids.link} className="account-v2-stack" aria-label="Log in with an email link" noValidate
+  const emailError = emailInvalid ? a.checkTheEmail : undefined;
+  return <AccountScreen title={a.logIn} busy={Boolean(busy)}>
+    <p className="account-lede">{a.logInLede}</p>
+    <ProviderEntry disabled={Boolean(busy) || entryPending} onError={setProviderError} />
+    {providerError && <FormAlert>{providerError}</FormAlert>}
+    <form ref={linkForm} id={ids.link} className="account-v2-stack" aria-label={a.linkForm} noValidate
       onSubmit={event => { event.preventDefault(); void sendLink(typed()); }}>
       <div className="account-v2-field">
-        <label htmlFor={ids.email}>Email</label>
+        <label htmlFor={ids.email}>{a.email}</label>
         <input ref={emailInput} id={ids.email} name="email" type="email" autoComplete="email" maxLength={254} required value={email}
           onChange={event => { setEmail(event.target.value); if (emailInvalid) setEmailInvalid(false); }}
           aria-invalid={wrong || emailInvalid || undefined} aria-describedby={emailError ? 'login-email-error' : wrong ? 'login-error' : undefined} />
         {emailError && <FormAlert id="login-email-error">{emailError}</FormAlert>}
       </div>
-      <button type="submit" className="home-button" disabled={Boolean(busy) || entryPending}>{busy === 'link' ? 'Sending…' : 'Email me a log-in link'}</button>
-      <p className="account-fine">We send a link to your email. Open it on this device and you are logged in. No password needed.</p>
+      <button type="submit" className="home-button" disabled={Boolean(busy) || entryPending}>{busy === 'link' ? a.sending : a.emailMeLink}</button>
+      <p className="account-fine">{a.linkFine}</p>
     </form>
-    <div className="account-divider"><span aria-hidden="true" />or use your password<span aria-hidden="true" /></div>
-    <form ref={passwordForm} id={ids.password} className="account-v2-stack" aria-label="Log in with your password" noValidate onSubmit={event => { void logIn(event); }}>
-      <Field label="Password">{id => <PasswordInput id={id} name="password" autoComplete="current-password" required
+    <div className="account-divider"><span aria-hidden="true" />{a.orPassword}<span aria-hidden="true" /></div>
+    <form ref={passwordForm} id={ids.password} className="account-v2-stack" aria-label={a.passwordForm} noValidate onSubmit={event => { void logIn(event); }}>
+      <Field label={a.password}>{id => <PasswordInput id={id} name="password" autoComplete="current-password" required
         aria-invalid={wrong || undefined} aria-describedby={wrong ? 'login-error' : undefined} />}</Field>
-      {wrong && <FormAlert id="login-error">Wrong email or password</FormAlert>}
-      {error === 'verify' && (verifySent ? <FormAlert action={<span className="form-alert-done"><TickGlyph size={18} />Link sent</span>}>Email not verified</FormAlert>
-        : <FormAlert action={<button type="button" className="home-text-button" onClick={() => { void resendVerification(); }}>Send link</button>}>Email not verified</FormAlert>)}
-      {failureAlert(error === 'credentials' || error === 'verify' ? null : error, () => passwordForm.current?.requestSubmit())}
-      {error === 'other' && <FormAlert>Couldn’t log in</FormAlert>}
-      <button type="submit" className="home-button home-button-outline" disabled={Boolean(busy) || entryPending}>{busy === 'password' ? 'Logging in…' : 'Log in with password'}</button>
-      {error !== 'offline' && <Link className="home-text-button account-v2-link account-start" to="/app/account/forgot-password" state={{ email: typed() } satisfies EntryState}>Forgot your password?</Link>}
+      {wrong && <FormAlert id="login-error">{a.wrong}</FormAlert>}
+      {error === 'verify' && (verifySent ? <FormAlert action={<span className="form-alert-done"><TickGlyph size={18} />{a.linkSent}</span>}>{a.notVerified}</FormAlert>
+        : <FormAlert action={<button type="button" className="home-text-button" onClick={() => { void resendVerification(); }}>{a.sendLink}</button>}>{a.notVerified}</FormAlert>)}
+      {failureAlert(error === 'credentials' || error === 'verify' ? null : error, () => passwordForm.current?.requestSubmit(), m)}
+      {error === 'other' && <FormAlert>{a.couldntLogIn}</FormAlert>}
+      <button type="submit" className="home-button home-button-outline" disabled={Boolean(busy) || entryPending}>{busy === 'password' ? a.loggingIn : a.logInWithPassword}</button>
+      {error !== 'offline' && <Link className="home-text-button account-v2-link account-start" to="/app/account/forgot-password" state={{ email: typed() } satisfies EntryState}>{a.forgot}</Link>}
     </form>
-    <p className="account-switch">New here? <Link to="/app/account/sign-up">Create an account</Link></p>
+    <p className="account-switch">{a.newHere} <Link to="/app/account/sign-up" state={{ signUpFrom: 'log_in' }}>{a.createAnAccount}</Link></p>
   </AccountScreen>;
 }
 
@@ -204,9 +210,20 @@ export function CreateAccountPage() {
   const [fields, setFields] = useState<CreateErrors>({});
   const [failure, setFailure] = useState<Failure | null>(null);
   const [sentTo, setSentTo] = useState('');
+  const [sentKind, setSentKind] = useState<'verify' | 'link'>('verify');
   const [resent, setResent] = useState(false);
+  const [providerError, setProviderError] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const alive = useAlive();
+  const m = useMessages(), a = m.account;
+  // Google Analytics: the form shown (once per history entry) and where from;
+  // each try and how it ended. Never the email.
+  const location = useLocation();
+  useEffect(() => {
+    if (firstTimeFor('sign_up_start ' + location.key)) trackEvent('sign_up_start', { event_source: signUpSource(location.state) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key]);
+  const submitted = (outcome: 'sent' | 'fix_email' | 'fix_password' | 'used' | 'error') => trackEvent('sign_up_submit', { outcome });
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy || entryPending) return;
@@ -219,6 +236,7 @@ export function CreateAccountPage() {
     else if ([...password].length > PASSWORD_MAX) next.password = 'long';
     setFields(next); setFailure(null);
     if (next.email || next.password || !password) {
+      submitted(next.email ? 'fix_email' : 'fix_password');
       event.currentTarget.querySelector<HTMLInputElement>(next.email ? 'input[name="email"]' : 'input[name="password"]')?.focus();
       return;
     }
@@ -226,10 +244,12 @@ export function CreateAccountPage() {
     markSignIn(email);
     try {
       await accountRequest('/sign-up', { method: 'POST', body: { name: ACCOUNT_NAME_PLACEHOLDER, email, password } });
-      if (alive.current) setSentTo(email);
+      submitted('sent');
+      if (alive.current) { setSentKind('verify'); setSentTo(email); }
     } catch (error) {
-      if (!alive.current) return;
       const code = error instanceof AccountApiError ? error.code : '';
+      submitted(code === 'USER_ALREADY_EXISTS' || code === 'EMAIL_IN_USE' ? 'used' : code === 'INVALID_INPUT' ? (error instanceof Error && /characters or fewer/i.test(error.message) ? 'fix_password' : 'fix_email') : 'error');
+      if (!alive.current) return;
       // The service answers a used email like a new one (PRD AC-02), so "used"
       // appears only if it ever reports the address as taken.
       if (code === 'USER_ALREADY_EXISTS' || code === 'EMAIL_IN_USE') setFields({ email: 'used' });
@@ -240,49 +260,75 @@ export function CreateAccountPage() {
       if (alive.current) setBusy(false);
     }
   };
+  const sendMagicLink = async () => {
+    if (busy || entryPending) return;
+    const input = form.current?.querySelector<HTMLInputElement>('input[name="email"]');
+    const email = String(input?.value || '').trim();
+    if (!EMAIL.test(email) || email.length > 254) {
+      setFields({ email: 'invalid' }); setFailure(null); submitted('fix_email'); input?.focus();
+      return;
+    }
+    setFields({}); setFailure(null); setBusy(true);
+    markSignIn(email);
+    try {
+      await accountRequest('/magic-link', { method: 'POST', body: { email } });
+      submitted('sent');
+      if (alive.current) { setSentKind('link'); setSentTo(email); }
+    } catch (error) {
+      submitted('error');
+      if (alive.current) setFailure(failureOf(error) === 'other' ? 'offline' : failureOf(error));
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
   const resend = async () => {
     try {
-      await accountRequest('/resend-verification', { method: 'POST', body: { email: sentTo } });
+      await accountRequest(sentKind === 'link' ? '/magic-link' : '/resend-verification', { method: 'POST', body: { email: sentTo } });
       if (alive.current) setResent(true);
     } catch (error) { if (alive.current) setFailure(failureOf(error) === 'other' ? 'offline' : failureOf(error)); }
   };
-  if (sentTo) return <AccountScreen title="Check your email">
-    <p>We sent a link to this address. Open it and you are signed in.</p>
+  if (sentTo) return <AccountScreen title={a.checkEmail}>
+    <p>{a.signUpSent}</p>
     <p className="account-v2-email"><strong>{sentTo}</strong></p>
-    {failureAlert(failure, () => { setFailure(null); void resend(); })}
-    {resent ? <Done>Link sent</Done> : <button type="button" className="home-button home-button-outline" onClick={() => { void resend(); }}>Send again</button>}
-    <Link className="home-text-button account-v2-link" to="/app/account/sign-in" state={{ email: sentTo } satisfies EntryState}>Log in</Link>
+    {sentKind === 'link' && <p className="account-fine">{a.linkOnce}</p>}
+    {failureAlert(failure, () => { setFailure(null); void resend(); }, m)}
+    {resent ? <Done>{a.linkSent}</Done> : <button type="button" className="home-button home-button-outline" onClick={() => { void resend(); }}>{a.sendAgain}</button>}
+    <Link className="home-text-button account-v2-link" to="/app/account/sign-in" state={{ email: sentTo } satisfies EntryState}>{a.logIn}</Link>
   </AccountScreen>;
-  const emailError = fields.email === 'invalid' ? 'Check the email' : fields.email === 'used' ? 'Email already used' : undefined;
-  const passwordError = fields.password === 'long' ? `Too long: ${PASSWORD_MAX} characters or fewer` : undefined;
-  return <AccountForm title="Welcome to MyBookshelf" formRef={form} busy={busy} onSubmit={event => { void submit(event); }} noValidate
-    lede="Create a free account to keep the same reading shelf on every device. The books already on this device come with you."
+  const emailError = fields.email === 'invalid' ? a.checkTheEmail : fields.email === 'used' ? a.emailUsed : undefined;
+  const passwordError = fields.password === 'long' ? a.tooLong(PASSWORD_MAX) : undefined;
+  return <AccountForm title={a.welcomeTitle} formRef={form} busy={busy} onSubmit={event => { void submit(event); }} noValidate
+    lede={a.signUpLede}
     after={<>
       <div className="account-next">
-        <h2>What happens next</h2>
+        <h2>{a.nextHeading}</h2>
         <ol>
-          <li>We send a link to your email.</li>
-          <li>Open the link and you are signed in.</li>
-          <li>Your reading shelf appears on any device where you log in.</li>
+          <li>{a.nextLink}</li>
+          <li>{a.nextOpen}</li>
+          <li>{a.nextShelf}</li>
         </ol>
       </div>
-      <p className="account-switch">Already have an account? <Link to="/app/account/sign-in">Log in</Link></p>
-      <p className="account-fine account-terms">By creating an account you agree to the <Link to="/app/terms">Terms</Link> and <Link to="/app/privacy">Privacy</Link></p>
+      <p className="account-switch">{a.haveAccount} <Link to="/app/account/sign-in">{a.logIn}</Link></p>
+      <p className="account-fine account-terms">{a.termsBefore}<Link to="/app/terms">{a.termsLink}</Link>{a.termsBetween}<Link to="/app/privacy">{a.privacyLink}</Link>{a.termsAfter}</p>
     </>}>
+    <ProviderEntry disabled={busy || entryPending} onError={setProviderError} />
+    {providerError && <FormAlert>{providerError}</FormAlert>}
     <div className="account-v2-field">
-      <label htmlFor="signup-email">Email</label>
+      <label htmlFor="signup-email">{a.email}</label>
       <input id="signup-email" name="email" type="email" autoComplete="email" maxLength={254} required aria-invalid={Boolean(emailError) || undefined} aria-describedby={emailError ? 'signup-email-error' : undefined}
         onChange={() => { if (fields.email) setFields({ ...fields, email: undefined }); }} />
-      {emailError && <FormAlert id="signup-email-error" action={fields.email === 'used' ? <Link className="home-text-button" to="/app/account/sign-in">Log in</Link> : undefined}>{emailError}</FormAlert>}
+      {emailError && <FormAlert id="signup-email-error" action={fields.email === 'used' ? <Link className="home-text-button" to="/app/account/sign-in">{a.logIn}</Link> : undefined}>{emailError}</FormAlert>}
     </div>
     <div className="account-v2-field">
-      <label htmlFor="signup-password">Password</label>
+      <label htmlFor="signup-password">{a.password}</label>
       <PasswordInput id="signup-password" name="password" autoComplete="new-password" required aria-invalid={Boolean(passwordError) || undefined} aria-describedby={passwordError ? 'signup-password-error' : undefined}
         onChange={() => { if (fields.password) setFields({ ...fields, password: undefined }); }} />
       {passwordError && <FormAlert id="signup-password-error">{passwordError}</FormAlert>}
     </div>
-    {failureAlert(failure, () => form.current?.requestSubmit())}
-    <button type="submit" className="home-button" disabled={busy || entryPending}>{busy ? 'Creating your account…' : 'Create account'}</button>
+    {failureAlert(failure, () => form.current?.requestSubmit(), m)}
+    <button type="submit" className="home-button" disabled={busy || entryPending}>{busy ? a.creating : a.create}</button>
+    <button type="button" className="home-button home-button-outline" disabled={busy || entryPending} onClick={() => { void sendMagicLink(); }}>{a.emailMeLink}</button>
+    <p className="account-fine">{a.linkFine}</p>
   </AccountForm>;
 }
 
@@ -296,6 +342,7 @@ export function ResetRequestPage() {
   const form = useRef<HTMLFormElement>(null);
   const alive = useAlive();
   const [initialEmail] = useState(() => stateEmail(location));
+  const m = useMessages(), a = m.account;
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy || sent || entryPending) return;
@@ -309,11 +356,11 @@ export function ResetRequestPage() {
       if (alive.current) { const kind = failureOf(error); if (kind === 'other') setInvalid(true); else setFailure(kind); }
     } finally { if (alive.current) setBusy(false); }
   };
-  return <AccountForm title="Reset password" formRef={form} busy={busy} onSubmit={event => { void submit(event); }} noValidate>
-    <Field label="Email" error={invalid ? 'Check the email' : undefined} errorId="reset-email-error">{id =>
+  return <AccountForm title={a.resetTitle} formRef={form} busy={busy} onSubmit={event => { void submit(event); }} noValidate>
+    <Field label={a.email} error={invalid ? a.checkTheEmail : undefined} errorId="reset-email-error">{id =>
       <input id={id} name="email" type="email" autoComplete="email" maxLength={254} required readOnly={sent} defaultValue={initialEmail} aria-invalid={invalid || undefined} aria-describedby={invalid ? 'reset-email-error' : undefined} />}</Field>
-    {failureAlert(failure, () => form.current?.requestSubmit())}
-    {sent ? <Done>Link sent</Done> : <button type="submit" className="home-button" disabled={busy || entryPending}>{busy ? 'Sending…' : 'Send reset link'}</button>}
+    {failureAlert(failure, () => form.current?.requestSubmit(), m)}
+    {sent ? <Done>{a.linkSent}</Done> : <button type="submit" className="home-button" disabled={busy || entryPending}>{busy ? a.sending : a.sendReset}</button>}
   </AccountForm>;
 }
 
@@ -356,13 +403,15 @@ function useLinkAccount(kind: LinkKind, token: string): [LinkAccount, () => void
 
 /** The address a link is for, named on the page. */
 function LinkAddress({ email }: { email?: string }) {
-  return email ? <div className="account-signed-as"><span>This link is for</span><strong>{email}</strong></div> : null;
+  const a = useMessages().account;
+  return email ? <div className="account-signed-as"><span>{a.linkFor}</span><strong>{email}</strong></div> : null;
 }
 
 function ExpiredLink({ title, to, email }: { title: string; to: string; email?: string }) {
+  const a = useMessages().account;
   return <AccountScreen title={title}>
-    <FormAlert>Link expired</FormAlert>
-    <Link className="home-button" to={to} replace state={email ? { email } satisfies EntryState : null}>Request a new link</Link>
+    <FormAlert>{a.linkExpired}</FormAlert>
+    <Link className="home-button" to={to} replace state={email ? { email } satisfies EntryState : null}>{a.requestNewLink}</Link>
   </AccountScreen>;
 }
 
@@ -380,6 +429,7 @@ export function NewPasswordPage() {
   const form = useRef<HTMLFormElement>(null);
   const alive = useAlive();
   const signedIn = useSignedInFromLink('reset');
+  const m = useMessages(), a = m.account;
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy || entryPending || !token) return;
@@ -401,13 +451,13 @@ export function NewPasswordPage() {
     } finally { if (alive.current) setBusy(false); }
   };
   // The email is kept when the page could learn it before the link ran out.
-  if (expired || link.status === 'expired') return <ExpiredLink title="New password" to="/app/account/forgot-password" email={link.email || stateEmail(location)} />;
-  return <AccountForm title="New password" formRef={form} busy={busy} onSubmit={event => { void submit(event); }} noValidate>
+  if (expired || link.status === 'expired') return <ExpiredLink title={a.newPassword} to="/app/account/forgot-password" email={link.email || stateEmail(location)} />;
+  return <AccountForm title={a.newPassword} formRef={form} busy={busy} onSubmit={event => { void submit(event); }} noValidate>
     <LinkAddress email={link.email} />
-    <Field label="New password" errorId="new-password-error" error={tooLong ? `Too long: ${PASSWORD_MAX} characters or fewer` : undefined}>{id =>
+    <Field label={a.newPassword} errorId="new-password-error" error={tooLong ? a.tooLong(PASSWORD_MAX) : undefined}>{id =>
       <PasswordInput id={id} name="password" autoComplete="new-password" required aria-invalid={tooLong || undefined} aria-describedby={tooLong ? 'new-password-error' : undefined} />}</Field>
-    {failureAlert(failure, () => form.current?.requestSubmit())}
-    <button type="submit" className="home-button" disabled={busy || entryPending}>{busy ? 'Saving…' : 'Save password'}</button>
+    {failureAlert(failure, () => form.current?.requestSubmit(), m)}
+    <button type="submit" className="home-button" disabled={busy || entryPending}>{busy ? a.saving : a.savePassword}</button>
   </AccountForm>;
 }
 
@@ -416,14 +466,16 @@ export function NewPasswordPage() {
  * nothing), then signed in (Welcome). The page first names the account.
  */
 export function VerifyEmailPage() {
-  return <LinkSignInPage kind="verify" title="Verify email" path="/verify-email" from="verify"
-    lede="Confirm your email and log in on this device." />;
+  const a = useMessages().account;
+  return <LinkSignInPage kind="verify" title={a.verifyTitle} path="/verify-email" from="verify"
+    lede={a.verifyLede} />;
 }
 
 /** The emailed log-in link (B10): one tap logs in on this device, as the account the page names. */
 export function MagicLinkPage() {
-  return <LinkSignInPage kind="magic-link" title="Log in" path="/magic-link/verify" from="link"
-    lede="Log in to MyBookshelf on this device." />;
+  const a = useMessages().account;
+  return <LinkSignInPage kind="magic-link" title={a.logIn} path="/magic-link/verify" from="link"
+    lede={a.linkLede} />;
 }
 
 function LinkSignInPage({ kind, title, path, from, lede }: { kind: LinkKind; title: string; path: string; from: 'verify' | 'link'; lede: string }) {
@@ -437,6 +489,7 @@ function LinkSignInPage({ kind, title, path, from, lede }: { kind: LinkKind; tit
   const form = useRef<HTMLFormElement>(null);
   const alive = useAlive();
   const signedIn = useSignedInFromLink(from);
+  const m = useMessages(), a = m.account;
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy || entryPending || !token || link.status !== 'valid') return;
@@ -455,10 +508,10 @@ function LinkSignInPage({ kind, title, path, from, lede }: { kind: LinkKind; tit
   const checking = link.status === 'checking';
   const lookup = link.status === 'offline' || link.status === 'limited' || link.status === 'unavailable' ? link.status : null;
   return <AccountForm title={title} formRef={form} busy={busy || checking} onSubmit={event => { void submit(event); }} lede={lede}>
-    {lookup ? failureAlert(lookup, checkAgain) : failureAlert(failure, () => form.current?.requestSubmit())}
-    {checking && <p role="status" className="account-fine">Checking the link…</p>}
-    {link.status === 'valid' && <button type="submit" className="home-button account-v2-wrap" disabled={busy || entryPending}>{busy ? 'Logging in…' : `Log in as ${link.email}`}</button>}
-    {link.status === 'valid' && <p className="account-fine">Not you? <Link to="/app/account/sign-in" replace>Log in with your own email</Link></p>}
+    {lookup ? failureAlert(lookup, checkAgain, m) : failureAlert(failure, () => form.current?.requestSubmit(), m)}
+    {checking && <p role="status" className="account-fine">{a.checkingLink}</p>}
+    {link.status === 'valid' && <button type="submit" className="home-button account-v2-wrap" disabled={busy || entryPending}>{busy ? a.loggingIn : a.logInAs(link.email || '')}</button>}
+    {link.status === 'valid' && <p className="account-fine">{a.notYou} <Link to="/app/account/sign-in" replace>{a.ownEmail}</Link></p>}
   </AccountForm>;
 }
 
@@ -468,27 +521,28 @@ export function WelcomePage() {
   const library = useLibrary();
   const location = useLocation();
   const from = (location.state as EntryState | null)?.from;
-  if (session.status !== 'authenticated') return <AccountScreen title="Log in to continue">
-    <Link className="home-button" to="/app/account/sign-in" replace>Log in</Link>
+  const a = useMessages().account;
+  if (session.status !== 'authenticated') return <AccountScreen title={a.logInToContinue}>
+    <Link className="home-button" to="/app/account/sign-in" replace>{a.logIn}</Link>
   </AccountScreen>;
   const merged = library.mergeResult;
   const saved = merged?.savedAdded ?? 0;
-  return <AccountScreen title="You’re signed in" className="account-welcome" icon={<WelcomeGlyph />}>
-    <p className="account-lede">{from === 'reset' ? 'Your new password is saved and your account is ready.'
-      : from === 'link' ? 'You’re logged in on this device.'
-        : 'Your email is confirmed and your account is ready.'}</p>
-    {library.mergeOffer ? <MergeOffer /> : merged === undefined ? <p role="status" className="account-fine">Bringing over the books from this device…</p>
+  return <AccountScreen title={a.signedInTitle} className="account-welcome" icon={<WelcomeGlyph />}>
+    <p className="account-lede">{from === 'reset' ? a.ledeReset
+      : from === 'link' ? a.ledeLink
+        : a.ledeVerify}</p>
+    {library.mergeOffer ? <MergeOffer /> : merged === undefined ? <p role="status" className="account-fine">{a.bringing}</p>
       : <div className="account-came" role="status">
-        <h2>{saved > 0 ? 'Your reading shelf came with you' : 'Your reading shelf'}</h2>
+        <h2>{saved > 0 ? a.cameWith : a.yourShelf}</h2>
         <ul>
-          {saved > 0 && <li>{saved} saved {saved === 1 ? 'book' : 'books'} from this device {saved === 1 ? 'is' : 'are'} now in your account.</li>}
-          {library.library && <li>Your library is {library.library.name}.</li>}
-          <li>Books you add on one device appear on the others.</li>
+          {saved > 0 && <li>{a.savedMoved(saved)}</li>}
+          {library.library && <li>{a.yourLibraryIs(library.library.name)}</li>}
+          <li>{a.syncLine}</li>
         </ul>
       </div>}
-    <div className="account-signed-as"><span>Signed in as</span><strong>{session.user?.email}</strong></div>
-    <Link className="home-button" to="/" replace>Go to my reading shelf</Link>
-    <Link className="home-text-button account-v2-link" to="/app/settings/account">Account settings</Link>
+    <div className="account-signed-as"><span>{a.signedInAs}</span><strong>{session.user?.email}</strong></div>
+    <Link className="home-button" to="/" replace>{a.goToShelf}</Link>
+    <Link className="home-text-button account-v2-link" to="/app/settings/account">{a.accountSettings}</Link>
   </AccountScreen>;
 }
 
@@ -501,16 +555,17 @@ export function MergeOffer({ className = 'account-came' }: { className?: string 
   const library = useLibrary();
   const [busy, setBusy] = useState(false);
   const offer = library.mergeOffer;
+  const m = useMessages();
   if (!offer || !library.answerMerge) return null;
   const answer = async (add: boolean) => {
     setBusy(true);
     try { await library.answerMerge?.(add); } finally { setBusy(false); }
   };
-  return <div className={className} role="group" aria-label="Books saved in this browser">
-    <p>Add the {offer.count} {offer.count === 1 ? 'book' : 'books'} saved in this browser to {offer.email}?</p>
+  return <div className={className} role="group" aria-label={m.account.mergeGroup}>
+    <p>{m.account.mergeQuestion(offer.count, offer.email)}</p>
     <div className="account-offer-actions">
-      <button type="button" className="home-button" disabled={busy} onClick={() => { void answer(true); }}>Add them</button>
-      <button type="button" className="home-button home-button-outline" disabled={busy} onClick={() => { void answer(false); }}>Not now</button>
+      <button type="button" className="home-button" disabled={busy} onClick={() => { void answer(true); }}>{m.account.addThem}</button>
+      <button type="button" className="home-button home-button-outline" disabled={busy} onClick={() => { void answer(false); }}>{m.common.notNow}</button>
     </div>
   </div>;
 }

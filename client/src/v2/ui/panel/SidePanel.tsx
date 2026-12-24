@@ -2,15 +2,14 @@ import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAccountSession } from '../../auth/AccountSessionProvider';
 import { useLibrary } from '../../context';
-import { useReadingLight } from '../readingLightContext';
 import { trapTab } from '../home/dialogFocus';
 import { ChevronGlyph, CloseGlyph, LibraryGlyph, PersonIcon } from '../home/homeIcons';
 import type { ReportOrigin } from './ReportProblemPage';
-
-const LIGHTS = [['daylight', 'Daylight'], ['lamplight', 'Lamplight'], ['ink', 'Ink']] as const;
+import { useMessages } from '../../i18n';
+import { LanguageSection } from './LanguageSwitch';
 
 /**
- * The left side panel (account, library, reading light, help). A modal
+ * The left side panel (language, library, account, help). A modal
  * dialog: focus stays inside, Escape and the backdrop close it, and focus
  * returns to the control that opened it. Back closes it too (the home screen
  * opens it as a history entry). "Change" hands over to the library pop-up.
@@ -21,7 +20,7 @@ export function SidePanel({ open, onClose, returnFocus, onChangeLibrary, report 
   const ref = useRef<HTMLDialogElement>(null);
   const { session, signOut } = useAccountSession();
   const { library, loadingLibrary } = useLibrary();
-  const { light, setLight } = useReadingLight();
+  const m = useMessages(), p = m.panel;
   // A problem report names the screen under the panel: results or the shelf.
   const reportScreen = (useLocation().state as { search?: unknown } | null)?.search ? 'search' : 'shelf';
   const signedIn = session.status === 'authenticated' && Boolean(session.user);
@@ -54,48 +53,45 @@ export function SidePanel({ open, onClose, returnFocus, onChangeLibrary, report 
     onCancel={event => { event.preventDefault(); onClose(); }} onClose={() => { if (open) onClose(); }}>
     {open && <>
       <div className="settings-header">
-        <h1 id="settings-title">Settings</h1>
-        <button type="button" className="side-panel-close" aria-label="Close" onClick={onClose}><CloseGlyph /></button>
+        <h1 id="settings-title">{p.title}</h1>
+        <button type="button" className="side-panel-close" aria-label={m.common.close} onClick={onClose}><CloseGlyph /></button>
       </div>
-      <p className="settings-intro">Your library, your account and how the app looks.</p>
+      <p className="settings-intro">{p.intro}</p>
+      <LanguageSection />
       <section className="panel-section" aria-labelledby="panel-library">
-        <h2 id="panel-library">My library</h2>
+        <h2 id="panel-library">{p.myLibrary}</h2>
         <div className="panel-library">
           <span className="panel-library-icon" aria-hidden="true"><LibraryGlyph size={20} strokeWidth={1.8} /></span>
-          <span className="panel-library-name">{library ? <><strong>{library.name}</strong>{library.city && <span>{library.city}</span>}</> : <strong>{loadingLibrary ? 'Loading…' : 'None chosen'}</strong>}</span>
-          <button type="button" className="home-text-button" aria-haspopup="dialog" aria-label={library ? 'Change library' : 'Choose a library'} onClick={onChangeLibrary}>{library ? 'Change' : 'Choose'}</button>
+          <span className="panel-library-name">{library ? <><strong>{library.name}</strong>{library.city && <span>{library.city}</span>}</> : <strong>{loadingLibrary ? m.common.loading : p.noneChosen}</strong>}</span>
+          <button type="button" className="home-text-button" aria-haspopup="dialog" aria-label={library ? p.changeLibrary : p.chooseLibrary} onClick={onChangeLibrary}>{library ? m.common.change : p.choose}</button>
         </div>
-        <p>Books on your reading shelf show whether this library has them.</p>
+        <p>{p.libraryLine}</p>
       </section>
       {accountsAvailable && <section className="panel-section panel-account" aria-labelledby="panel-account">
-        <h2 id="panel-account">Account</h2>
+        <h2 id="panel-account">{p.account}</h2>
         {signedIn ? <>
           <div className="panel-person"><span className="panel-avatar" aria-hidden="true"><PersonIcon size={20} /></span><span className="panel-email">{session.user!.email}</span></div>
-          <button type="button" className="home-button home-button-outline panel-button" onClick={() => { void signOut(); }}>Log out</button>
-          <Link className="panel-row panel-row-plain" to="/app/settings/account">Account settings<ChevronGlyph /></Link>
+          <button type="button" className="home-button home-button-outline panel-button" onClick={() => { void signOut(); }}>{p.logOut}</button>
+          <Link className="panel-row panel-row-plain" to="/app/settings/account">{p.accountSettings}<ChevronGlyph /></Link>
         </> : <>
-          <p>An account keeps the same reading shelf on your phone and your computer. It is optional and free.</p>
+          <p>{p.accountLine}</p>
           <div className="settings-account-buttons">
-            <Link className="home-button panel-button" to="/app/account/sign-up">Create account</Link>
-            <Link className="home-button home-button-outline panel-button" to="/app/account/sign-in">Log in</Link>
+            <Link className="home-button panel-button" to="/app/account/sign-up" state={{ signUpFrom: 'panel' }}>{p.createAccount}</Link>
+            <Link className="home-button home-button-outline panel-button" to="/app/account/sign-in">{p.logIn}</Link>
           </div>
         </>}
       </section>}
-      <section className="panel-section" aria-labelledby="panel-light">
-        <h2 id="panel-light">Reading light</h2>
-        <div className="light-toggle" role="group" aria-labelledby="panel-light">
-          {LIGHTS.map(([value, label]) => <button key={value} type="button" aria-pressed={light === value} onClick={() => setLight(value)}>{label}</button>)}
-        </div>
-        <p>Daylight is warm and light, Lamplight is dark, Ink is cool and light.</p>
+      <section className="panel-section" aria-labelledby="panel-reviews">
+        <h2 id="panel-reviews">{m.reviews.myReviewsHeading}</h2>
+        <Link className="panel-row panel-row-plain" to="/app/reviews">{p.myReviews}<ChevronGlyph /></Link>
       </section>
-
-      <nav className="panel-links" aria-label="Help and information">
-        <h2>Help and about</h2>
-        <a className="panel-row" href="/support">How MyBookshelf works<ChevronGlyph /></a>
-        <Link className="panel-row" to="/app/report" state={report || { reportScreen }}>Report a problem<ChevronGlyph /></Link>
-        <Link className="panel-row" to="/app/privacy">Privacy<ChevronGlyph /></Link>
-        <Link className="panel-row" to="/app/terms">Terms<ChevronGlyph /></Link>
-        <a className="panel-row" href="/about">About MyBookshelf<ChevronGlyph /></a>
+      <nav className="panel-links" aria-label={p.helpNav}>
+        <h2>{p.helpHeading}</h2>
+        <Link className="panel-row" to="/app/help">{p.howItWorks}<ChevronGlyph /></Link>
+        <Link className="panel-row" to="/app/report" state={report || { reportScreen }}>{p.report}<ChevronGlyph /></Link>
+        <Link className="panel-row" to="/app/privacy">{p.privacy}<ChevronGlyph /></Link>
+        <Link className="panel-row" to="/app/terms">{p.terms}<ChevronGlyph /></Link>
+        <a className="panel-row" href="/about">{p.about}<ChevronGlyph /></a>
       </nav>
     </>}
   </dialog>;

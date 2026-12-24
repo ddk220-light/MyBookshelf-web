@@ -1,4 +1,6 @@
 import { academicCatalogHandoff } from '../services/providers/discoveryAcademic.js';
+import { mainTitle } from '../services/libraryBookSearch.js';
+import { polarisSite, searchUrl as polarisSearchUrl, searchTerm as polarisSearchTerm } from '../services/providers/polaris.js';
 
 function trustedCatalogUrl(entry, library) {
   const value = entry?.catalogUrl || library?.catalogUrl;
@@ -69,6 +71,34 @@ function searchUrl(platform, catalogUrl, query, hasIsbn, entry) {
   }
 }
 
+// A family name: the part before a comma ("Kalam, A. P. J. Abdul"), else the
+// last word that is not a suffix ("Martin Luther King Jr." is King).
+function surname(author) {
+  const name = String(author || '').replace(/\([^)]*\)/g, ' ').trim();
+  if (!name) return '';
+  if (name.includes(',')) return name.split(',')[0].trim();
+  const words = name.split(/\s+/).filter(word => !/^(?:jr|sr|ii|iii|iv|phd|md)\.?$/i.test(word));
+  return words.at(-1) || '';
+}
+
+// Polaris PowerPAC: the keyword search the app's own check makes
+// (providers/polaris.js searchUrl: the entry's origin, the path its pages link,
+// '' or '/polaris', and its context), for the book's main title and its first
+// author's family name, as plain words. Never an ISBN: a keyword index need
+// not hold ISBNs (Fairfax's does not), so a title-less book gets the catalog's
+// front page. The link is always on the entry's own catalog origin.
+function polarisSearch(entry, catalogUrl, book) {
+  const title = typeof book?.title === 'string' && !/^ISBN[\s:]*[\dXx-]+$/i.test(book.title.trim()) ? mainTitle(book.title) : '';
+  const term = polarisSearchTerm([title, surname(Array.isArray(book?.authors) ? book.authors[0] : '')].join(' '));
+  if (!polarisSearchTerm(title) || /^[\d\sXx-]+$/.test(term)) return null;
+  try {
+    const url = new URL(polarisSearchUrl(polarisSite(entry), term));
+    return url.origin === catalogUrl.origin ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 // This builds a browser handoff from a trusted directory entry and a canonical
 // book DTO. It never accepts a URL or a query from the browser request.
 // Browser links do not grant provider access. Anonymous HTTP reads require a
@@ -86,6 +116,12 @@ export function catalogHandoffFor({ entry, library, book } = {}) {
     member.searchParams.set('LIB_CODE', entry.egranthalayaLibraryCode);
     return { catalogUrl: member.toString(), catalogLinkKind: 'catalog' };
   }
+  if (entry?.platform === 'polaris') {
+    const search = polarisSearch(entry, catalogUrl, book);
+    return { catalogUrl: (search || catalogUrl).toString(), catalogLinkKind: search ? 'search' : 'catalog' };
+  }
+  // TLC and Apollo have no search address a browser can open (TLC's search is
+  // a POST, Apollo's runs in its page's script): the catalog's front page.
   const query = catalogQuery(book);
   const search = query && entry?.publicCatalogApi !== 'iith-opac-v1'
     && searchUrl(entry?.platform, catalogUrl, query, Boolean(book?.isbn13), entry);

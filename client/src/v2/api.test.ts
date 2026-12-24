@@ -6,11 +6,11 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 describe('public API adapter', () => {
   it('uses only the v2 route with credentials omitted', async () => {
     vi.stubEnv('VITE_DEPLOYMENT_ENV', 'production');
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ libraries: [] }), { status: 200 }));
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ libraries: [], total: 0, hasMore: false }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(publicApi.searchLibraries('Chennai University')).resolves.toEqual([]);
-    expect(fetchMock).toHaveBeenCalledWith('/api/v2/libraries/search', expect.objectContaining({
+    await expect(publicApi.discoverLibraries({ query: 'Chennai University' })).resolves.toEqual({ libraries: [], total: 0, hasMore: false });
+    expect(fetchMock).toHaveBeenCalledWith('/api/v2/libraries/discover', expect.objectContaining({
       method: 'POST',
       credentials: 'omit',
       body: JSON.stringify({ query: 'Chennai University', limit: 25 }),
@@ -19,10 +19,10 @@ describe('public API adapter', () => {
 
   it('allows the existing Vercel access cookie only in protected preview builds', async () => {
     vi.stubEnv('VITE_DEPLOYMENT_ENV', 'preview');
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ libraries: [] }), { status: 200 }));
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ libraries: [], total: 0, hasMore: false }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
-    await publicApi.searchLibraries('Burlingame');
-    expect(fetchMock).toHaveBeenCalledWith('/api/v2/libraries/search', expect.objectContaining({ credentials: 'same-origin' }));
+    await publicApi.discoverLibraries({ query: 'Burlingame' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/v2/libraries/discover', expect.objectContaining({ credentials: 'same-origin' }));
   });
 
   it('book page check: keeps the four answers, makes anything else "unknown", and keeps only web catalog links', async () => {

@@ -5,16 +5,17 @@
 // /holdings/check (book page).
 import { createContext, createElement, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { CatalogMatch } from './api';
+import { currentMessages, type Messages } from './i18n';
 
 export type HoldingsAnswer = 'found' | 'not_found' | 'unconfirmed' | 'unknown' | 'checking';
 const ANSWERS: ReadonlySet<string> = new Set(['found', 'not_found', 'unconfirmed', 'unknown', 'checking']);
 
-export function holdingsLabel(answer: HoldingsAnswer | undefined): string | undefined {
+export function holdingsLabel(answer: HoldingsAnswer | undefined, m: Messages = currentMessages()): string | undefined {
   switch (answer) {
-    case 'found': return 'In your library';
-    case 'not_found': return 'Not in your library';
+    case 'found': return m.holdings.found;
+    case 'not_found': return m.holdings.notFound;
     case 'unknown':
-    case 'unconfirmed': return 'Couldn’t check';
+    case 'unconfirmed': return m.holdings.couldntCheck;
     default: return undefined;
   }
 }
@@ -34,6 +35,8 @@ export type HoldingsStore = {
   matches: (bookKey: string) => CatalogMatch[] | undefined;
   /** Records answers for the given library; ignored if that library is no longer chosen. */
   set: (libraryId: string, answers: Record<string, HoldingsAnswer>, recordUrls?: Record<string, string>, matches?: Record<string, CatalogMatch[]>) => void;
+  /** Drops "couldn't check" answers for these books before they are asked about again; a proven answer stays. */
+  forgetUnknown: (libraryId: string, bookKeys: readonly string[]) => void;
   clear: () => void;
   subscribe: (listener: () => void) => () => void;
   version: () => number;
@@ -78,6 +81,15 @@ export function createHoldingsStore(initialLibraryId: string | null = null): Hol
         // An answer without rows (a stored one keeps none) leaves known rows.
         const found = matches?.[bookKey];
         if (found && (found.length || !rows.has(key))) { rows.set(key, found); updated = true; }
+      }
+      if (updated) changed();
+    },
+    forgetUnknown(libraryId, bookKeys) {
+      if (!library || libraryId !== library) return;
+      let updated = false;
+      for (const bookKey of bookKeys) {
+        const key = holdingsKey(libraryId, bookKey);
+        if (answers.get(key) === 'unknown') { answers.delete(key); updated = true; }
       }
       if (updated) changed();
     },

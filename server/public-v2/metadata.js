@@ -86,7 +86,7 @@ export function toPublicBook(raw, { keyOverride = null } = {}) {
   };
   if (isbn13) book.isbn13 = isbn13;
   if (/^OL\d+W$/.test(raw.workId || '')) book.workId = raw.workId;
-  if (raw.searchMatch === 'spelling') book.searchMatch = 'spelling';
+  if (raw.searchMatch === 'spelling' || raw.searchMatch === 'related') book.searchMatch = raw.searchMatch;
   if (Number.isInteger(raw.editionCount) && raw.editionCount > 0) book.editionCount = raw.editionCount;
   if (/^[a-z]{3}$/.test(raw.language || '')) book.language = raw.language;
   if (Array.isArray(raw.languages)) book.languages = [...new Set(raw.languages.filter(value => /^[a-z]{3}$/.test(value)))].slice(0, 100);
@@ -171,13 +171,14 @@ export function createPublicBookService({
   }
 
   const service = {
-    async search({ query, isbnLike, isbn13, libraryId, offset = 0 }) {
+    async search({ query = '', title = '', author = '', subject = '', language = '', isbn = '', isbnLike, isbn13, libraryId, preferredLibraryId, offset = 0 }) {
       if (isbnLike && !isbn13) return { kind: 'invalid' };
-      if (isbn13) {
+      if (isbn13 && !title && !author && !subject && !language) {
         return { kind: 'exact', book: await resolveIsbn(isbn13) };
       }
+      const effectiveQuery = [query, title, author, subject].filter(Boolean).join(' ').trim();
       if (libraryId && catalogs) {
-        const result = await catalogs.search(libraryId, query, { offset });
+        const result = await catalogs.search(libraryId, effectiveQuery || query, { offset });
         return { ...result, candidates: result.candidates.map(raw => toPublicBook(raw, { keyOverride: raw.bookKey })).filter(Boolean)
           .map(book => remember(book, cacheTtlMs, false)) };
       }
@@ -186,30 +187,68 @@ export function createPublicBookService({
       let catalogUnavailable = false;
       if (provider?.searchCatalog) {
         try {
-          const records = await provider.searchCatalog(query);
+          const records = await provider.searchCatalog(effectiveQuery || query);
           return { kind: 'candidates', source: 'catalog', candidates: records.map(record => toPublicBook(record,
             { keyOverride: createCatalogBookKey(libraryId, record.recordId) })).filter(Boolean) };
         } catch { catalogUnavailable = true; }
       }
-      const handoff = library && catalogHandoffFor({ entry: library, book: { title: query } });
+      const handoff = library && catalogHandoffFor({ entry: library, book: { title: effectiveQuery || query } });
+      const hasStructuredFilters = Boolean(title || author || subject || language || isbn);
       let candidates;
-      try { candidates = await searchByText({ title: query, author: '', max: 160, offset }); }
-      catch (error) {
+      try {
+        candidates = await searchByText(hasStructuredFilters
+          ? { query, explicitTitle: title, title: title || query, author, subject, language, isbn, max: 160, offset }
+          : { title: query, author: '', max: 160, offset });
+      } catch (error) {
         // The library's own search remains usable during metadata outages.
         if (!isMetadataUnavailable(error) || !handoff?.catalogUrl) throw error;
         candidates = [];
         catalogUnavailable = true;
       }
-      return {
+      let mapped = (Array.isArray(candidates) ? candidates : candidates?.books || [])
+        .map((candidate) => toPublicBook(candidate))
+        .filter(Boolean)
+        .map(book => remember(book, cacheTtlMs, false));
+
+      // Zero-click bounded (4.5s) fallback into the reader's selected library
+      // when public search is thin (< 10 cards) or on Indic-script queries.
+      const hasIndic = /[\u0900-\u0DFF]/.test(effectiveQuery);
+      if (!libraryId && preferredLibraryId && catalogs && offset === 0 && effectiveQuery
+        && (mapped.length < 10 || (hasIndic && mapped.filter(b => b.searchMatch !== 'related').length < 10))) {
+        let timer = null;
+        try {
+          const catResult = await Promise.race([
+            catalogs.search(preferredLibraryId, effectiveQuery, { offset: 0 }),
+            new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 4500); }),
+          ]);
+          const seen = new Set(mapped.map(b => b.bookKey));
+          const extra = (catResult?.candidates || [])
+            .map(raw => toPublicBook(raw, { keyOverride: raw.bookKey }))
+            .filter(b => b && !seen.has(b.bookKey))
+            .map(book => remember(book, cacheTtlMs, false));
+          if (extra.length) mapped = [...mapped, ...extra];
+        } catch { /* Non-fatal: keep public search results. */ }
+        finally { if (timer) clearTimeout(timer); }
+      }
+
+      const out = {
         kind: 'candidates',
         ...(catalogUnavailable ? { catalogUnavailable: true } : {}),
         ...(handoff?.catalogUrl ? { catalogSearchUrl: handoff.catalogUrl } : {}),
-        ...(!Array.isArray(candidates) ? { nextOffset: candidates?.nextOffset ?? null, ...(candidates?.partial ? { partial: true } : {}) } : {}),
-        candidates: (Array.isArray(candidates) ? candidates : candidates?.books || [])
-          .map((candidate) => toPublicBook(candidate))
-          .filter(Boolean)
-          .map(book => remember(book, cacheTtlMs, false)),
+        ...(!Array.isArray(candidates) ? {
+          nextOffset: candidates?.nextOffset ?? null,
+          ...(candidates?.partial ? { partial: true } : {}),
+          ...(candidates?.closestOnly ? { closestOnly: true } : {}),
+        } : {}),
+        candidates: mapped,
       };
+      if (candidates?.fallbackDegraded) {
+        Object.defineProperties(out, {
+          fallbackDegraded: { value: true, enumerable: false },
+          fallbackErrorStatus: { value: candidates.fallbackErrorStatus ?? null, enumerable: false },
+        });
+      }
+      return out;
     },
 
     async resolve(bookKey) {

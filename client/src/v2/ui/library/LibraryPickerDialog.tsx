@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
+import { publicApi } from '../../api';
 import { useLibrary } from '../../context';
 import { libraryParams, trackEvent } from '../../googleTag';
-import type { PublicLibrary, PublicLibraryPage } from '../../types';
+import { currentMessages, useMessages, type Messages } from '../../i18n';
+import type { LibraryAreas, PublicLibrary, PublicLibraryPage } from '../../types';
 import { useLayoutMode } from '../desk/layoutMode';
 import { trapTab } from '../home/dialogFocus';
 import { BackGlyph, ChevronGlyph, CloseGlyph, LocateGlyph, TickGlyph } from '../home/homeIcons';
@@ -27,16 +29,16 @@ export const LIBRARY_FIELD = '.library-query';
  * The visible count over the list (PickerTyping and PickerResults boards):
  * how many are shown of how many there are, and where.
  */
-export function libraryCount(page: PublicLibraryPage, nearby: boolean): string {
+export function libraryCount(page: PublicLibraryPage, nearby: boolean, m: Messages = currentMessages()): string {
   const shown = page.libraries.length, total = Math.max(page.total || 0, shown);
   if (!shown) return '';
-  const some = (count: number) => (count === 1 ? '1 library' : count + ' libraries');
-  if (nearby) return shown < total ? `Showing the ${shown} nearest of ${total} libraries near you.` : some(total) + ' near you';
+  const p = m.picker;
+  if (nearby) return shown < total ? p.countNearPartial(shown, total) : p.countNear(total);
   if (page.area) {
     const place = page.area.label.split(',')[0];
-    return shown < total ? `Showing ${shown} of ${total} libraries in ${place}. Type a library’s name to narrow the list.` : `${some(total)} in ${place}`;
+    return shown < total ? p.countAreaPartial(shown, total, place) : p.countArea(total, place);
   }
-  return shown < total ? `Showing ${shown} of ${total} libraries that match` : total === 1 ? '1 library matches' : total + ' libraries match';
+  return shown < total ? p.countMatchPartial(shown, total) : p.countMatch(total);
 }
 
 /**
@@ -146,31 +148,47 @@ export function LibraryPickerDialog({ open, onClose, onChosen, returnFocus, init
  * holds it as a bottom sheet (`sheet`); at wide widths the left column holds
  * it in place of the library section (`column`: no handle).
  */
+const STARTER_PLACES = ['Chennai', 'Bengaluru', 'Delhi', 'Mumbai', 'San Francisco', 'Seattle', 'New York', 'Austin'] as const;
+const COUNTRY_NAMES: Record<string, string> = { IN: 'India', US: 'United States', CA: 'Canada', JP: 'Japan', NZ: 'New Zealand' };
+
 export function LibraryPicker({ titleId, listId, onClose, onChosen, initialQuery, variant = 'sheet' }: { titleId: string; listId: string; onClose: () => void; onChosen?: (library: PublicLibrary) => void; initialQuery?: string; variant?: 'sheet' | 'column' }) {
   const { selectLibrary, clearLibrary, library: selected, recoveryMode } = useLibrary();
+  const m = useMessages();
   const [startQuery] = useState(initialQuery);
   const model = useLibraryDiscovery({ query: startQuery });
-  const { search, busy, locating, errorKind, nearMe, changeQuery, canLoadMore, loadMore, loadingMore, moreFailed } = model;
-  const { query, page, nearby } = search;
+  const { search, busy, locating, errorKind, nearMe, changeQuery, changeCountry, changeRegion, canLoadMore, loadMore, loadingMore, moreFailed } = model;
+  const { query, country, region, page, nearby } = search;
   // The request form, with the text it starts from; null shows the list.
   const [requesting, setRequesting] = useState<string | null>(null);
   const [choosing, setChoosing] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removed, setRemoved] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [areas, setAreas] = useState<LibraryAreas | null>(null);
   const phone = useLayoutMode() === 'phone';
   const root = useRef<HTMLDivElement>(null);
   const focusNext = useRef<(() => HTMLElement | null | undefined) | null>(null);
   const firstNewRow = useRef<number | null>(null);
   const captionId = useId();
   const typed = query.trim();
+  const hasAreaSelection = Boolean(country || region);
   const requestText = requestableText(query);
   const libraries = page?.libraries || [];
-  const showList = Boolean(typed || nearby);
+  const showList = Boolean(typed || nearby || hasAreaSelection);
   const nothing = showList && Boolean(page) && !busy && libraries.length === 0;
   const usMiles = libraries.find(item => item.distanceKm != null)?.country === 'US';
   const remaining = page ? Math.max(0, page.total - libraries.length) : 0;
   // A refused or failed position leaves the typed list as it was.
   const listFailed = errorKind === 'load';
+
+  useEffect(() => {
+    if (!browseOpen) return;
+    const controller = new AbortController();
+    void publicApi.discoverAreas(country ? { country } : {}, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setAreas(data); })
+      .catch(() => { /* Optional area browser; keep picker usable without it. */ });
+    return () => controller.abort();
+  }, [browseOpen, country]);
 
   // Focus that must wait for the next render (the form opening or closing, new rows).
   useLayoutEffect(() => {
@@ -212,24 +230,24 @@ export function LibraryPicker({ titleId, listId, onClose, onChosen, initialQuery
   const retry = () => { if (nearby) nearMe(); else void model.retry(); };
 
   const sheet = variant === 'sheet';
-  const back = <button type="button" className="page-back library-back" onClick={closeRequest}><BackGlyph />Back to the list</button>;
+  const back = <button type="button" className="page-back library-back" onClick={closeRequest}><BackGlyph />{m.picker.backToList}</button>;
   if (requesting !== null) return <div ref={root} className="library-picker library-picker-request">
     {sheet && <span className="scan-handle" aria-hidden="true" />}
     {back}
     <div className="scan-header">
-      <h2 id={titleId} tabIndex={-1}>Ask us to add a library</h2>
-      <button type="button" className="scan-close" aria-label="Close" onClick={onClose}><CloseGlyph /></button>
+      <h2 id={titleId} tabIndex={-1}>{m.picker.askTitle}</h2>
+      <button type="button" className="scan-close" aria-label={m.common.close} onClick={onClose}><CloseGlyph /></button>
     </div>
     <RequestLibraryForm initialText={requesting} onCancel={closeRequest} onDone={onClose} />
   </div>;
 
   // "Nearest first" only when the server gave distances; without them the order is not known to be by distance.
   const hasDistances = libraries.some(item => item.distanceKm != null);
-  const label = nearby ? (hasDistances ? 'Nearest first' : 'Libraries near you') : page?.area ? 'Libraries in ' + page.area.label.split(',')[0] : 'Libraries';
-  const count = page && showList && !busy && !listFailed ? libraryCount(page, nearby) : '';
-  const status = removed ? 'Library removed. You can choose another one.' : locating ? 'Finding libraries near you' : busy ? 'Finding libraries'
-    : errorKind === 'location' ? 'Location unavailable. Type your city or library name instead.'
-      : errorKind === 'load' ? 'Couldn’t load libraries' : nothing ? 'No libraries here yet' : loadingMore ? 'Loading more libraries' : count;
+  const label = nearby ? (hasDistances ? m.picker.nearestFirst : m.picker.nearYou) : page?.area ? m.picker.librariesIn(page.area.label.split(',')[0]) : m.picker.libraries;
+  const count = page && showList && !busy && !listFailed ? libraryCount(page, nearby, m) : '';
+  const status = removed ? m.picker.removed : locating ? m.picker.locating : busy ? m.picker.finding
+    : errorKind === 'location' ? m.picker.locationUnavailableFull
+      : errorKind === 'load' ? m.picker.couldntLoad : nothing ? m.picker.noLibraries : loadingMore ? m.picker.loadingMore : count;
   const place = selected ? [selected.name, selected.city && !selected.name.includes(selected.city) ? selected.city : null].filter(Boolean).join(', ') : '';
 
   // While the field has text on a phone, the handle, "Libraries near me" and
@@ -240,38 +258,65 @@ export function LibraryPicker({ titleId, listId, onClose, onChosen, initialQuery
   return <div ref={root} className={'library-picker' + (typing ? ' is-typing' : '')}>
     {sheet && <span className="scan-handle" aria-hidden="true" />}
     <div className="scan-header">
-      <h2 id={titleId} tabIndex={-1}>{selected ? 'Change library' : 'Find your library'}</h2>
-      <button type="button" className="scan-close" aria-label="Close" onClick={onClose}><CloseGlyph /></button>
+      <h2 id={titleId} tabIndex={-1}>{selected ? m.picker.changeTitle : m.picker.findTitle}</h2>
+      <button type="button" className="scan-close" aria-label={m.common.close} onClick={onClose}><CloseGlyph /></button>
     </div>
 
     {selected && <div className="library-current">
-      <p className="library-current-text"><span className="library-current-label">Your library now</span><span className="library-current-name" id={captionId + '-current'}>{place}</span></p>
-      <button type="button" className="home-text-button library-remove" aria-describedby={captionId + '-current'} disabled={removing || recoveryMode} onClick={() => { void remove(); }}>Remove</button>
+      <p className="library-current-text"><span className="library-current-label">{m.picker.current}</span><span className="library-current-name" id={captionId + '-current'}>{place}</span></p>
+      <button type="button" className="home-text-button library-remove" aria-describedby={captionId + '-current'} disabled={removing || recoveryMode} onClick={() => { void remove(); }}>{m.picker.remove}</button>
     </div>}
 
     <div className="library-field">
       {/* A caption, not a <label>, and a neutral id and name: Safari offers
           "AutoFill Contact" for a field it takes to be a city or a name. */}
-      <span className="library-field-caption" id={captionId}>City, town or library name</span>
+      <span className="library-field-caption" id={captionId}>{m.picker.fieldCaption}</span>
       <div className={'library-field-box' + (nearby ? '' : typed ? ' is-active' : '')}>
         <input id="library-lookup" name="library-lookup" className="library-query" type="search" enterKeyHint="search" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} maxLength={120}
-          aria-labelledby={captionId} value={query} onChange={event => type(event.target.value)}
+          aria-labelledby={captionId} placeholder={m.picker.fieldPlaceholder} value={query} onChange={event => type(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} aria-controls={showList ? listId : undefined} />
-        {query && <button type="button" className="library-clear" aria-label="Clear" onClick={() => { type(''); field()?.focus(); }}><CloseGlyph size={20} /></button>}
+        {query && <button type="button" className="library-clear" aria-label={m.picker.clear} onClick={() => { type(''); field()?.focus(); }}><CloseGlyph size={20} /></button>}
       </div>
     </div>
 
-    <button type="button" className={'home-button home-button-outline library-near' + (nearby ? ' is-on' : '')} aria-pressed={nearby || false} aria-busy={locating || undefined}
-      disabled={locating} onClick={() => { setRemoved(false); nearMe(); }}>
-      <LocateGlyph />Libraries near me
-    </button>
+    <div className="library-actions-row">
+      <button type="button" className={'home-button home-button-outline library-near' + (nearby ? ' is-on' : '')} aria-pressed={nearby || false} aria-busy={locating || undefined}
+        disabled={locating} onClick={() => { setRemoved(false); nearMe(); }}>
+        <LocateGlyph />{m.picker.nearMe}
+      </button>
+      <button type="button" className={'home-text-button library-browse-toggle' + (browseOpen || hasAreaSelection ? ' is-on' : '')}
+        aria-expanded={browseOpen} onClick={() => setBrowseOpen(open => !open)}>
+        {m.picker.browseArea}
+      </button>
+    </div>
+
+    {browseOpen && <div className="library-area-filters">
+      <select className="library-area-select" aria-label={m.picker.allCountries} value={country}
+        onChange={event => { setRemoved(false); changeCountry(event.target.value); }}>
+        <option value="">{m.picker.allCountries}</option>
+        {(areas?.countries || ['IN', 'US', 'CA', 'JP', 'NZ']).map(code => <option key={code} value={code}>{COUNTRY_NAMES[code] || code}</option>)}
+      </select>
+      {country && <select className="library-area-select" aria-label={m.picker.allRegions} value={region}
+        onChange={event => { setRemoved(false); changeRegion(event.target.value); }}>
+        <option value="">{m.picker.allRegions}</option>
+        {(areas?.regions || []).map(reg => <option key={reg} value={reg}>{reg}</option>)}
+      </select>}
+    </div>}
 
     <p className="visually-hidden" role="status">{status}</p>
     {count && <p className="library-count" aria-hidden="true">{count}</p>}
-    {errorKind === 'location' && <p className="library-line library-line-location">Location unavailable.{' '}
-      <button type="button" className="home-text-button library-type-instead" onClick={() => field()?.focus()}>Type your city or library name instead</button></p>}
-    {errorKind === 'load' && <div className="library-line library-line-action"><span>Couldn’t load libraries</span>
-      <button type="button" className="home-text-button" onClick={retry}>Try again</button></div>}
+    {page?.closestOnly && libraries.length > 0 && !busy && <p className="library-closest-notice">{m.picker.closestOnlyNotice}</p>}
+    {errorKind === 'location' && <p className="library-line library-line-location">{m.picker.locationUnavailable}{' '}
+      <button type="button" className="home-text-button library-type-instead" onClick={() => field()?.focus()}>{m.picker.typeInstead}</button></p>}
+    {errorKind === 'load' && <div className="library-line library-line-action"><span>{m.picker.couldntLoad}</span>
+      <button type="button" className="home-text-button" onClick={retry}>{m.common.tryAgain}</button></div>}
+
+    {!showList && !listFailed && !errorKind && !locating && <div className="library-starter">
+      <p className="library-starter-hint">{m.picker.starterHint}</p>
+      <div className="library-starter-chips">
+        {STARTER_PLACES.map(placeName => <button key={placeName} type="button" className="library-starter-chip" onClick={() => type(placeName)}>{placeName}</button>)}
+      </div>
+    </div>}
 
     {showList && !listFailed && <div className="library-list" id={listId} role="region" aria-label={label} aria-busy={busy || undefined}>
       {libraries.length > 0 && (nearby || page?.area) && <p className="library-list-label" aria-hidden="true">{label}</p>}
@@ -279,27 +324,31 @@ export function LibraryPicker({ titleId, listId, onClose, onChosen, initialQuery
       {libraries.length > 0 && <ul className="library-rows">{libraries.map(item => {
         const area = libraryArea(item);
         const mine = selected?.id === item.id;
+        const catalogOnly = !item.capabilities.publicAvailability;
         return <li key={item.id}>
           <button type="button" className="library-row" aria-current={mine || undefined} disabled={recoveryMode || Boolean(choosing)} onClick={() => { void choose(item); }}>
             <span className="library-row-text"><span className="library-row-name">{item.name}</span>
-              {mine ? <span className="library-row-mine">Your library</span> : area && <span className="library-row-area">{area}</span>}</span>
-            {item.distanceKm != null && <span className="library-row-distance">{distanceLabel(item.distanceKm, usMiles ? 'US' : item.country, item.distanceApproximate)}</span>}
+              {mine ? <span className="library-row-mine">{m.picker.yourLibrary}</span>
+                : (area || catalogOnly) && <span className="library-row-area">
+                  {area}{area && catalogOnly ? ' · ' : ''}{catalogOnly && <span className="library-row-unlinked">{m.picker.catalogLinkOnly}</span>}
+                </span>}</span>
+            {item.distanceKm != null && <span className="library-row-distance">{distanceLabel(item.distanceKm, usMiles ? 'US' : item.country, item.distanceApproximate, m)}</span>}
             {mine ? <TickGlyph size={20} /> : <ChevronGlyph />}
           </button>
         </li>;
       })}</ul>}
-      {nothing && <p className="library-line">No libraries here yet</p>}
+      {nothing && <p className="library-line">{m.picker.noLibraries}</p>}
     </div>}
 
     {nothing && requestText && !listFailed
       ? <div className="library-footer">
-        <button type="button" className="home-button library-request" onClick={() => openRequest(requestText)}>Request to add “{requestText}”</button>
+        <button type="button" className="home-button library-request" onClick={() => openRequest(requestText)}>{m.picker.requestAdd(requestText)}</button>
       </div>
       : !busy && !locating && <div className="library-footer">
         {canLoadMore && remaining > 0 && !listFailed && <button type="button" className="home-button home-button-outline library-more" disabled={loadingMore} aria-busy={loadingMore || undefined} onClick={more}>
-          {loadingMore ? 'Loading…' : `Show ${Math.min(25, remaining)} more`}</button>}
-        {moreFailed && <p className="library-line" role="alert">Couldn’t load more. Try again.</p>}
-        <button type="button" className="home-text-button library-unlisted" onClick={() => openRequest(requestText || (nearby ? '' : typed.slice(0, 80)))}>My library isn’t listed</button>
+          {loadingMore ? m.common.loading : m.picker.showMore(Math.min(25, remaining))}</button>}
+        {moreFailed && <p className="library-line" role="alert">{m.picker.couldntLoadMore}</p>}
+        <button type="button" className="home-text-button library-unlisted" onClick={() => openRequest(requestText || (nearby ? '' : typed.slice(0, 80)))}>{m.picker.unlisted}</button>
       </div>}
   </div>;
 }

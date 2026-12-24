@@ -1,38 +1,19 @@
-/* One-shelf home, from docs/design/2026-11-one-shelf: Main,
-   FirstBook, Shelf and AccountPanel boards at 390 x 844 in Daylight. Every
-   rule is scoped to .one-shelf-frame, the app frame.
-   Colours come from the reading-light tokens in reader.css plus the shelf
-   tokens below. Lamplight and Ink are not designed yet: their shelf tokens
-   are derived from the existing wood tokens and keep text and badges legible. */
+/* One-shelf home — Option A (Printed Monograph): crisp white gallery wall,
+   floating natural teak ledges, ink-black actions, oxblood links, and smooth
+   book pick-up lift animations. Scoped to .one-shelf-frame. */
 :root {
-  --shelf-back: #efe5d3; --shelf-grain: rgb(120 84 48 / .04); --shelf-shade: rgb(31 26 23 / .13);
-  --shelf-lip-a: #b88959; --shelf-lip-b: #d6ab7c;
-  --plank-edge: #e9c59b; --plank-a: #cb9a66; --plank-b: #b9854f; --plank-c: #a47340; --plank-shadow: rgb(31 26 23 / .22);
-  --page-top-a: #f6efe0; --page-top-b: #ddd2bc; --page-side-a: #e9dfca; --page-side-b: #cdbfa5;
-  --book-shadow: rgb(31 26 23 / .3);
-  --control-line: #d6cdbf; --pressed-bg: #e3ecdf; --pressed-ink: #1f3a2c;
-  --scrim: rgb(31 26 23 / .55); --panel-shadow: rgb(31 26 23 / .3);
-}
-:root[data-reading-light='lamplight'] {
-  --shelf-back: #2b2621; --shelf-grain: rgb(0 0 0 / .08); --shelf-shade: rgb(0 0 0 / .35);
-  --shelf-lip-a: #4a301d; --shelf-lip-b: #6e4a30;
-  --plank-edge: #a0714a; --plank-a: #8a5f3e; --plank-b: #6e4a30; --plank-c: #4a301d; --plank-shadow: rgb(0 0 0 / .45);
-  --page-top-a: #d9cfbd; --page-top-b: #b3a68e; --page-side-a: #cfc3ad; --page-side-b: #a4967d;
-  --book-shadow: rgb(0 0 0 / .5);
-  --control-line: #5a4f43; --pressed-bg: #24382c; --pressed-ink: #cfe9d6;
-  --scrim: rgb(0 0 0 / .6); --panel-shadow: rgb(0 0 0 / .6);
-}
-:root[data-reading-light='ink'] {
-  --shelf-back: #e9edf2; --shelf-grain: rgb(16 24 40 / .03); --shelf-shade: rgb(16 24 40 / .12);
-  --shelf-lip-a: #a8916c; --shelf-lip-b: #cdb48e;
-  --plank-edge: #e4d3b5; --plank-a: #cdb48e; --plank-b: #b89f78; --plank-c: #a8916c; --plank-shadow: rgb(16 24 40 / .2);
-  --control-line: #c7ced8; --pressed-bg: #dde7f3; --pressed-ink: #123a6b;
-  --scrim: rgb(16 24 40 / .5); --panel-shadow: rgb(16 24 40 / .25);
+  --shelf-back: #ffffff; --shelf-grain: transparent; --shelf-shade: transparent;
+  --shelf-lip-a: #e2c29d; --shelf-lip-b: #d0a87b;
+  --plank-edge: #ecd0ad; --plank-a: #c99b68; --plank-b: #b3834f; --plank-c: #936538; --plank-shadow: rgb(24 22 20 / .16);
+  --page-top-a: #fbf7ef; --page-top-b: #e2d8c5; --page-side-a: #f2eadb; --page-side-b: #d6cab4;
+  --book-shadow: rgb(24 22 20 / .24);
+  --control-line: #ded7cc; --pressed-bg: #faf2ee; --pressed-ink: #963222;
+  --scrim: rgb(24 22 20 / .42); --panel-shadow: rgb(24 22 20 / .22);
 }
 
 /* Frame: no tab bar. Below 640 px the home column is phone-wide; from 640 px
    the desk layout (ui/desk/desk.css) draws the rail or the left column. */
-.app-frame.one-shelf-frame { display: flex; flex-direction: column; font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif; }
+.app-frame.one-shelf-frame { display: flex; flex-direction: column; font-family: var(--sans); }
 .one-shelf-frame .app-screen { scroll-padding-top: 180px; }
 .one-shelf-frame .one-shelf-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 16px; margin-top: 8px; font-weight: 600; text-decoration: none; }
 .one-shelf-frame .undo-notice { left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); }
@@ -40,100 +21,121 @@
 .one-shelf-frame .home { box-sizing: border-box; width: 100%; max-width: 480px; min-height: 100%; margin: 0 auto; padding: 0 16px 24px; display: flex; flex-direction: column; color: var(--reader-ink); font-size: 1rem; line-height: 1.5; }
 
 /* Top bar */
-.one-shelf-frame .home-top { position: sticky; top: 0; z-index: 5; margin: 0 -16px; padding: 16px 16px 0; background: var(--reader-bg); }
-/* The wordmark on the left and the settings gear opposite it (Main board). */
-.one-shelf-frame .home-brand { display: flex; align-items: center; justify-content: space-between; gap: 2px; height: 44px; }
-.one-shelf-frame .home-person { flex: 0 0 44px; width: 44px; height: 44px; min-height: 44px; margin-right: -10px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--reader-secondary); display: inline-flex; align-items: center; justify-content: center; }
-.one-shelf-frame .home-wordmark { font: 500 min(1.5rem, 11vw)/1.2 var(--serif); white-space: nowrap; letter-spacing: -.02em; color: var(--reader-ink); text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
+.one-shelf-frame .home-top { position: sticky; top: 0; z-index: 5; margin: 0 -16px; padding: 12px 16px 4px; background: var(--reader-bg); }
+.one-shelf-frame .home-brand { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 44px; }
+.one-shelf-frame .home-person { flex: 0 0 44px; width: 44px; height: 44px; min-height: 44px; margin-right: -10px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--reader-secondary); display: inline-flex; align-items: center; justify-content: center; }
+.one-shelf-frame .home-person:hover:not(:focus-visible) { background: var(--reader-fill); color: var(--reader-ink); }
+.one-shelf-frame .home-wordmark { font: 500 min(1.5rem, 11vw)/1.2 var(--serif); white-space: nowrap; letter-spacing: -.015em; color: var(--reader-ink); text-decoration: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.one-shelf-frame .brand-mark { flex: 0 0 auto; color: var(--reader-ink); }
 
-.one-shelf-frame .search-bar { margin-top: 12px; height: 52px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding-left: 14px; background: var(--reader-surface); border: 1px solid var(--reader-line); border-radius: 14px; box-shadow: 0 1px 2px rgb(31 26 23 / .06); }
-.one-shelf-frame .search-bar:focus-within { border-color: var(--reader-accent); outline: 2px solid var(--reader-accent); outline-offset: 1px; }
+.one-shelf-frame .search-bar { margin-top: 10px; height: 48px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding-left: 14px; background: var(--reader-fill); border: 1px solid var(--reader-line); border-radius: 10px; box-shadow: none; transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease; }
+.one-shelf-frame .search-bar:focus-within { background: var(--reader-surface); border-color: var(--reader-ink); outline: none; box-shadow: 0 0 0 1px var(--reader-ink); }
 .one-shelf-frame .search-bar-icon { display: inline-flex; color: var(--reader-muted); }
-.one-shelf-frame .search-bar input[type='search'] { flex: 1 1 auto; min-width: 0; width: auto; height: 48px; min-height: 48px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--reader-ink); font: inherit; font-size: 1rem; outline: none; box-shadow: none; }
+.one-shelf-frame .search-bar input[type='search'] { flex: 1 1 auto; min-width: 0; width: auto; height: 46px; min-height: 46px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--reader-ink); font: inherit; font-size: .9375rem; outline: none; box-shadow: none; }
 .one-shelf-frame .search-bar input[type='search']::-webkit-search-cancel-button { display: none; }
 .one-shelf-frame .search-bar input[type='search']:focus-visible { outline: none; }
-.one-shelf-frame .search-bar-clear { flex: 0 0 44px; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--reader-muted); display: inline-flex; align-items: center; justify-content: center; }
-.one-shelf-frame .search-bar-scan { flex: 0 0 52px; width: 52px; height: 50px; min-height: 50px; padding: 0; border: 0; border-left: 1px solid var(--reader-line); border-radius: 0 13px 13px 0; background: transparent; color: var(--reader-accent); display: inline-flex; align-items: center; justify-content: center; }
+.one-shelf-frame .search-bar-clear { flex: 0 0 40px; width: 40px; height: 44px; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--reader-muted); display: inline-flex; align-items: center; justify-content: center; }
+.one-shelf-frame .search-bar-filters { flex: 0 0 auto; height: 34px; min-height: 34px; margin-right: 4px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--reader-secondary); font: 500 .8125rem/1 var(--sans); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.one-shelf-frame .search-bar-filters:hover:not(:focus-visible) { background: var(--reader-surface); color: var(--reader-ink); border-color: var(--reader-line); }
+.one-shelf-frame .search-bar-filters.is-on { background: var(--pressed-bg); color: var(--pressed-ink); border-color: var(--reader-line); }
+.one-shelf-frame .search-bar-no-scan .search-bar-filters { margin-right: 8px; }
+@media (max-width: 399px) {
+  .one-shelf-frame .search-bar-filters-text { display: none; }
+  .one-shelf-frame .search-bar-filters { width: 38px; padding: 0; justify-content: center; }
+}
+.one-shelf-frame .search-bar-scan { flex: 0 0 48px; width: 48px; height: 46px; min-height: 46px; padding: 0; border: 0; border-left: 1px solid var(--reader-line); border-radius: 0 9px 9px 0; background: transparent; color: var(--reader-secondary); display: inline-flex; align-items: center; justify-content: center; }
+.one-shelf-frame .search-bar-scan:hover:not(:focus-visible) { color: var(--reader-ink); }
+
+/* Expandable Option A Advanced Search panel */
+.one-shelf-frame .advanced-search-panel { margin-top: 8px; padding: 14px 16px; background: var(--reader-surface); border: 1px solid var(--reader-line); border-radius: 12px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 6px 20px -12px rgb(24 22 20 / .18); }
+.one-shelf-frame .advanced-search-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 12px; }
+.one-shelf-frame .advanced-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.one-shelf-frame .advanced-field > span { font: 500 .78rem/1.3 var(--sans); color: var(--reader-secondary); }
+.one-shelf-frame .advanced-field input,
+.one-shelf-frame .advanced-field select { box-sizing: border-box; width: 100%; height: 40px; min-height: 40px; padding: 0 10px; border: 1px solid var(--control-line); border-radius: 8px; background: #ffffff; color: var(--reader-ink); font: 400 .9rem/1.2 var(--sans); }
+.one-shelf-frame .advanced-field input:focus-visible,
+.one-shelf-frame .advanced-field select:focus-visible { outline: 2px solid var(--reader-ink); outline-offset: 0; border-color: var(--reader-ink); }
+.one-shelf-frame .advanced-search-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.one-shelf-frame .advanced-search-submit { width: auto; min-width: 140px; height: 42px; min-height: 42px; padding: 0 20px; }
 
 .one-shelf-frame .home-meta { margin-top: 6px; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .one-shelf-frame .home-library { margin: 0; min-width: 0; font-size: .875rem; font-weight: 500; line-height: 1.4; color: var(--reader-secondary); overflow-wrap: anywhere; }
-.one-shelf-frame .view-toggle { flex: 0 0 auto; display: flex; border: 1px solid var(--control-line); border-radius: 10px; overflow: hidden; }
-.one-shelf-frame .view-toggle button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 0; background: var(--reader-surface); color: var(--reader-accent); display: inline-flex; align-items: center; justify-content: center; }
+.one-shelf-frame .view-toggle { flex: 0 0 auto; display: flex; border: 1px solid var(--control-line); border-radius: 8px; overflow: hidden; }
+.one-shelf-frame .view-toggle button { width: 44px; height: 40px; min-width: 44px; min-height: 40px; padding: 0; border: 0; border-radius: 0; background: var(--reader-surface); color: var(--reader-secondary); display: inline-flex; align-items: center; justify-content: center; }
 .one-shelf-frame .view-toggle button + button { border-left: 1px solid var(--control-line); }
-.one-shelf-frame .view-toggle button[aria-pressed='true'] { background: var(--pressed-bg); }
+.one-shelf-frame .view-toggle button[aria-pressed='true'] { background: var(--pressed-bg); color: var(--pressed-ink); }
 .one-shelf-frame .view-toggle button:focus-visible { outline-offset: -3px; }
 
-/* Buttons */
-.one-shelf-frame .home-button { box-sizing: border-box; height: 52px; min-height: 52px; width: 100%; padding: 0 16px; border: 1px solid var(--reader-accent); border-radius: 12px; background: var(--reader-accent); color: var(--reader-on); display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; font-size: 1rem; line-height: 1.25; font-family: inherit; text-decoration: none; }
-.one-shelf-frame .home-button-outline { background: transparent; color: var(--reader-accent); }
-.one-shelf-frame .home-text-button { min-height: 44px; min-width: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--reader-accent); font-weight: 600; font-size: .9375rem; line-height: 1.3; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+/* Buttons: crisp ink-black primary CTA, clean hairline outline, oxblood text links. */
+.one-shelf-frame .home-button { box-sizing: border-box; height: 46px; min-height: 46px; width: 100%; padding: 0 18px; border: 1px solid var(--reader-cta); border-radius: 8px; background: var(--reader-cta); color: var(--reader-cta-on); display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 500; font-size: .9375rem; line-height: 1.25; font-family: inherit; text-decoration: none; }
+.one-shelf-frame .home-button:hover:not(:disabled):not(:focus-visible) { background: var(--reader-cta-hover); border-color: var(--reader-cta-hover); }
+.one-shelf-frame .home-button-outline { background: var(--reader-surface); color: var(--reader-ink); border-color: var(--control-line); }
+.one-shelf-frame .home-button-outline:hover:not(:disabled):not(:focus-visible) { background: var(--reader-fill); border-color: var(--reader-ink); }
+.one-shelf-frame .home-text-button { min-height: 44px; min-width: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--reader-accent); font-weight: 500; font-size: .9375rem; line-height: 1.3; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.one-shelf-frame .home-text-button:hover:not(:disabled):not(:focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
 
-/* Cold open (SuggestFirstOpen board): "Ready to search" and its line above a
-   larger search bar, then the five suggested books. No empty shelves and no
-   separate search or scan buttons (owner decisions, plan 2026-11-14). The
-   top bar does not stick while the cold open scrolls. */
+/* Cold open: calm editorial greeting over soft paper search bar. */
 .one-shelf-frame .home-top-cold { position: static; }
-.one-shelf-frame .empty-shelf { margin-top: 36px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
-.one-shelf-frame .empty-shelf h1 { margin: 0; font: 500 2rem/1.15 var(--serif); letter-spacing: -.025em; }
-.one-shelf-frame .empty-shelf p { margin: 0; max-width: 300px; color: var(--reader-secondary); }
-.one-shelf-frame .home-top-cold .search-bar { margin-top: 22px; height: 60px; padding-left: 16px; border: 1.5px solid var(--reader-accent); border-radius: 16px; box-shadow: 0 2px 8px rgb(31 26 23 / .08); }
-.one-shelf-frame .home-top-cold .search-bar-icon { color: var(--reader-accent); }
-.one-shelf-frame .home-top-cold .search-bar-icon svg { width: 22px; height: 22px; }
-.one-shelf-frame .home-top-cold .search-bar input[type='search'] { height: 56px; min-height: 56px; font-size: 1.0625rem; }
-.one-shelf-frame .home-top-cold .search-bar-scan { flex-basis: 56px; width: 56px; height: 56px; min-height: 56px; border-radius: 0 14px 14px 0; }
-.one-shelf-frame .cold-open-suggestions { margin-top: 36px; }
-/* With a library chosen, its name stands under the bar and takes part of the gap. */
+.one-shelf-frame .empty-shelf { margin-top: 32px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.one-shelf-frame .empty-shelf h1 { margin: 0; font: 500 2.05rem/1.12 var(--serif); letter-spacing: -.02em; }
+.one-shelf-frame .empty-shelf p { margin: 0; max-width: 310px; color: var(--reader-secondary); }
+.one-shelf-frame .home-top-cold .search-bar { margin-top: 22px; height: 54px; padding-left: 16px; background: var(--reader-fill); border: 1.5px solid var(--control-line); border-radius: 10px; box-shadow: none; }
+.one-shelf-frame .home-top-cold .search-bar:focus-within { background: var(--reader-surface); border-color: var(--reader-ink); box-shadow: 0 0 0 1px var(--reader-ink); }
+.one-shelf-frame .home-top-cold .search-bar-icon { color: var(--reader-secondary); }
+.one-shelf-frame .home-top-cold .search-bar-icon svg { width: 20px; height: 20px; }
+.one-shelf-frame .home-top-cold .search-bar input[type='search'] { height: 50px; min-height: 50px; font-size: 1rem; }
+.one-shelf-frame .home-top-cold .search-bar-scan { flex-basis: 52px; width: 52px; height: 50px; min-height: 50px; border-radius: 0 9px 9px 0; }
+.one-shelf-frame .cold-open-suggestions { margin-top: 32px; }
 .one-shelf-frame .home-top-cold:has(.home-meta) + .shelf-stage .cold-open-suggestions { margin-top: 12px; }
 
-/* Bays: back panel with grain and a shade under the shelf above, books, the
-   plank's top surface (lip), its front and the shadow it casts. */
-.one-shelf-frame .bay { margin-inline: -16px; display: flex; flex-direction: column; }
-.one-shelf-frame .bay-back { position: relative; padding: 12px 16px 0;
-  background: linear-gradient(180deg, var(--shelf-shade), transparent 16px), repeating-linear-gradient(90deg, var(--shelf-grain) 0 2px, transparent 2px 9px), var(--shelf-back); }
-.one-shelf-frame .bay-lip { height: 12px; margin: -12px -16px 0; background: linear-gradient(180deg, var(--shelf-lip-a), var(--shelf-lip-b)); }
-.one-shelf-frame .bay-plank { position: relative; height: 14px; flex: 0 0 auto; box-sizing: border-box; border-top: 1px solid var(--plank-edge); background: linear-gradient(180deg, var(--plank-a) 0, var(--plank-b) 55%, var(--plank-c) 100%); }
-.one-shelf-frame .bay-shadow { height: 8px; flex: 0 0 auto; background: linear-gradient(180deg, var(--plank-shadow), transparent); }
-/* "Suggested": a small label on the plank front below each suggested book
-   (owner review, 14 November). It is drawn over the plank from the book's
-   own slot, whose foot is the top of the plank front, and centred on it
-   (14 px; 16 px on desks), so the bay keeps its height and the shelf its
-   rhythm. Not faded: the fade is on the cover face only. Larger text grows it
-   only as far as the labels of one row stay apart. */
-.one-shelf-frame .suggested-label { position: absolute; top: calc(100% + 7px); left: 50%; transform: translate(-50%, -50%); box-sizing: border-box; padding: 0 8px;
-  border: 1px solid var(--page-side-b); border-radius: 3px; background: var(--reader-bg); color: var(--reader-secondary); pointer-events: none;
-  font-size: clamp(12px, 3.6vw, .75rem); font-weight: 600; line-height: calc(4 / 3); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; box-shadow: 0 1px 2px var(--plank-shadow); }
+/* Floating architectural natural teak ledges against the bright white gallery wall. */
+.one-shelf-frame .bay { margin-inline: -16px; padding-bottom: 14px; display: flex; flex-direction: column; }
+.one-shelf-frame .bay-back { position: relative; padding: 14px 16px 0; background: transparent; }
+.one-shelf-frame .bay-lip { height: 8px; margin: -8px -16px 0; background: linear-gradient(180deg, var(--shelf-lip-a), var(--shelf-lip-b)); }
+.one-shelf-frame .bay-plank { position: relative; height: 9px; flex: 0 0 auto; box-sizing: border-box; border-top: 1px solid var(--plank-edge); background: linear-gradient(180deg, var(--plank-a) 0, var(--plank-b) 58%, var(--plank-c) 100%); }
+.one-shelf-frame .bay-shadow { height: 14px; flex: 0 0 auto; background: linear-gradient(180deg, var(--plank-shadow), transparent 85%); }
+/* Quiet italic caption resting below each suggested book under the teak ledge. */
+.one-shelf-frame .suggested-label { position: absolute; top: calc(100% + 12px); left: 50%; transform: translateX(-50%); box-sizing: border-box; padding: 0 4px;
+  border: 0; border-radius: 0; background: transparent; color: var(--reader-muted); pointer-events: none;
+  font: italic 400 .75rem/1.35 var(--serif); letter-spacing: .01em; text-transform: none; white-space: nowrap; box-shadow: none; }
 
 /* My shelf */
 .one-shelf-frame .my-shelf { margin-top: 10px; }
-.one-shelf-frame .my-shelf-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 40px; }
-.one-shelf-frame .my-shelf-heading h1 { margin: 0; padding: 3.2px 0; font: 500 1.75rem/1.2 var(--serif); letter-spacing: -.025em; }
-.one-shelf-frame .my-shelf-heading span { font-size: .875rem; color: var(--reader-muted); }
-.one-shelf-frame .home-bookcase { margin-top: 10px; }
-.one-shelf-frame .home-bookcase .bay { margin-bottom: 6px; content-visibility: auto; contain-intrinsic-size: none calc(166px + var(--shelf-answer-space, 0px)); }
+.one-shelf-frame .my-shelf-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 36px; }
+.one-shelf-frame .my-shelf-heading h1 { margin: 0; padding: 2px 0; font: 500 1.65rem/1.18 var(--serif); letter-spacing: -.018em; }
+.one-shelf-frame .my-shelf-heading span { font-size: .8125rem; color: var(--reader-muted); }
+.one-shelf-frame .home-bookcase { margin-top: 8px; }
+.one-shelf-frame .home-bookcase .bay { margin-bottom: 4px; content-visibility: auto; contain-intrinsic-size: none calc(184px + var(--shelf-answer-space, 0px)); }
 .one-shelf-frame .bay-books { position: relative; z-index: 1; height: 132px; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: end; }
-.one-shelf-frame .bay-books > li { position: relative; display: flex; justify-content: center; }
+.one-shelf-frame .bay-books > li { position: relative; display: flex; justify-content: center; perspective: 640px; }
 .one-shelf-frame .home-bookcase-more { height: 1px; }
 
-/* A face-out book: cover face, page block seen along the top and right edge. */
-.one-shelf-frame .cover3d { position: relative; display: block; width: 84px; height: 126px; flex: 0 0 auto; text-decoration: none; color: var(--cover-ink, #fbf3e4); border-radius: 2px; }
-.one-shelf-frame .cover3d-top { position: absolute; left: 0; bottom: 100%; width: 100%; height: 6px; transform: skewX(-45deg); transform-origin: 0 100%; background: repeating-linear-gradient(0deg, var(--page-top-a) 0 1px, var(--page-top-b) 1px 2px); }
-.one-shelf-frame .cover3d-side { position: absolute; left: 100%; top: 0; width: 6px; height: 100%; transform: skewY(-45deg); transform-origin: 0 0; background: repeating-linear-gradient(90deg, var(--page-side-a) 0 1px, var(--page-side-b) 1px 2px); box-shadow: 4px 3px 5px var(--book-shadow); }
-.one-shelf-frame .cover3d-face { position: absolute; inset: 0; overflow: hidden; border-radius: 1px 2px 2px 1px; box-shadow: 3px 2px 5px var(--book-shadow);
-  background: linear-gradient(90deg, rgb(0 0 0 / .3) 0, rgb(255 255 255 / .16) 3px, rgb(0 0 0 / .14) 6px, transparent 11px), linear-gradient(115deg, rgb(255 255 255 / .16), transparent 45%), var(--cover-bg, #7a2e2e); }
-.one-shelf-frame .cover3d-face::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgb(0 0 0 / .28) 0, rgb(255 255 255 / .14) 3px, rgb(0 0 0 / .1) 6px, transparent 11px); }
+/* Face-out physical hardcover book: French spine crease, crisp inset paper edges,
+   woven clothbound fallback, and smooth spring pick-up lift on hover/focus/open.
+   Transform stays strictly on .cover3d so labels below the plank never collide. */
+.one-shelf-frame .cover3d { position: relative; display: block; width: 84px; height: 126px; flex: 0 0 auto; text-decoration: none; color: var(--cover-ink, #fbf3e4); border-radius: 2px;
+  transform-origin: center bottom; transition: transform 240ms cubic-bezier(.22, 1, .36, 1), filter 240ms ease; will-change: transform; }
+.one-shelf-frame .cover3d-top { position: absolute; left: 2px; bottom: 100%; width: calc(100% - 2px); height: 5px; transform: skewX(-45deg); transform-origin: 0 100%; background: repeating-linear-gradient(0deg, var(--page-top-a) 0 1px, var(--page-top-b) 1px 2px); }
+.one-shelf-frame .cover3d-side { position: absolute; left: 100%; top: 1px; width: 5px; height: calc(100% - 2px); transform: skewY(-45deg); transform-origin: 0 0; background: repeating-linear-gradient(90deg, var(--page-side-a) 0 1px, var(--page-side-b) 1px 2px); box-shadow: 4px 4px 8px var(--book-shadow); }
+.one-shelf-frame .cover3d-face { position: absolute; inset: 0; overflow: hidden; border-radius: 1px 2px 2px 1px; box-shadow: 2px 4px 10px -2px var(--book-shadow), 0 1px 2px rgb(24 22 20 / .16);
+  background: linear-gradient(90deg, rgb(0 0 0 / .28) 0, rgb(255 255 255 / .16) 2px, rgb(0 0 0 / .14) 5px, rgb(255 255 255 / .08) 7px, transparent 11px), linear-gradient(115deg, rgb(255 255 255 / .16), transparent 45%), var(--cover-bg, #7a2e2e); }
+.one-shelf-frame .cover3d-face::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgb(0 0 0 / .26) 0, rgb(255 255 255 / .14) 2px, rgb(0 0 0 / .12) 5px, transparent 11px); }
 .one-shelf-frame .cover3d-face[data-cover='missing']::after, .one-shelf-frame .cover3d-face[data-cover='loading']::after { display: none; }
 .one-shelf-frame .cover3d-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 .one-shelf-frame .cover3d-face[data-cover='ready'] .cover3d-image { opacity: 1; }
 .one-shelf-frame .cover3d-type { position: absolute; inset: 0; box-sizing: border-box; padding: 8px 7px 8px 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; text-align: center; color: var(--cover-ink, #fbf3e4); }
-.one-shelf-frame .cover3d-title { font: 400 .8125rem/1.2 var(--serif); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; hyphens: auto; }
-.one-shelf-frame .cover3d-rule { flex: 0 0 1px; width: 18px; background: currentColor; opacity: .65; }
-.one-shelf-frame .cover3d-author { font-size: .75rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; hyphens: auto; }
+.one-shelf-frame .cover3d-title { font: 500 .8125rem/1.18 var(--serif); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; hyphens: auto; }
+.one-shelf-frame .cover3d-rule { flex: 0 0 1px; width: 18px; background: currentColor; opacity: .55; }
+.one-shelf-frame .cover3d-author { font-size: .72rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; hyphens: auto; opacity: .9; }
 .one-shelf-frame .cover3d-type.title-sm .cover3d-title { font-size: .75rem; }
 .one-shelf-frame .cover3d-type.title-xs .cover3d-title { font-size: .75rem; }
-.one-shelf-frame .cover3d-type.author-sm .cover3d-author { font-size: .75rem; }
-/* A word longer than the cover is wide breaks inside the cover rather than spilling past both edges. */
+.one-shelf-frame .cover3d-type.author-sm .cover3d-author { font-size: .72rem; }
 .one-shelf-frame .cover3d-title, .one-shelf-frame .cover3d-author { max-width: 100%; overflow-wrap: anywhere; }
-.one-shelf-frame .cover3d:focus-visible { outline: 3px solid var(--reader-accent); outline-offset: 5px; }
+.one-shelf-frame .cover3d:focus-visible { outline: 2px solid var(--reader-accent); outline-offset: 5px; transform: translateY(-7px) rotateY(-4deg) scale(1.02); }
+@media (hover: hover) and (pointer: fine) {
+  .one-shelf-frame .cover3d:hover { transform: translateY(-8px) rotateY(-5deg) scale(1.02); }
+  .one-shelf-frame .cover3d:hover .cover3d-face { box-shadow: 4px 10px 18px -4px rgb(24 22 20 / .32); }
+}
 
 /* A shelf suggestion: the cover and its page edges at 75% opacity; its library
    badge is not faded. A plain cover uses the darker shade (spineColors.ts) so
@@ -144,7 +146,7 @@
 .one-shelf-frame .cover3d.is-suggested .cover3d-face { background: linear-gradient(90deg, rgb(0 0 0 / .3) 0, rgb(255 255 255 / .16) 3px, rgb(0 0 0 / .14) 6px, transparent 11px), var(--cover-bg, #7a2e2e); }
 .one-shelf-frame .cover3d.is-arriving { animation: suggestion-rise 600ms ease-out both; }
 .one-shelf-frame .cover3d.is-arriving .cover3d-top, .one-shelf-frame .cover3d.is-arriving .cover3d-side, .one-shelf-frame .cover3d.is-arriving .cover3d-face { animation: suggestion-in 600ms ease-out both; }
-.one-shelf-frame .cover3d.is-arriving .cover-badge, .one-shelf-frame .shelf-list-cover.is-arriving .cover-badge { animation: suggestion-badge-in 600ms ease-out both; }
+.one-shelf-frame .cover3d.is-arriving .cover-badge, .one-shelf-frame .cover3d.is-arriving .cover-rating-overlay, .one-shelf-frame .shelf-list-cover.is-arriving .cover-badge { animation: suggestion-badge-in 600ms ease-out both; }
 .one-shelf-frame .cover3d.is-turning-solid .cover3d-top, .one-shelf-frame .cover3d.is-turning-solid .cover3d-side, .one-shelf-frame .cover3d.is-turning-solid .cover3d-face,
 .one-shelf-frame .shelf-list-cover.is-turning-solid { animation: suggestion-solid 600ms ease-out both; }
 @keyframes suggestion-rise { from { transform: translateY(10px); } to { transform: none; } }
@@ -152,8 +154,9 @@
 @keyframes suggestion-badge-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes suggestion-solid { from { opacity: .75; } to { opacity: 1; } }
 
-.one-shelf-frame .cover-badge { position: absolute; z-index: 2; width: 28px; height: 28px; box-sizing: border-box; border-radius: 14px; border: 2px solid var(--shelf-back); background: var(--reader-accent); color: var(--reader-on); display: flex; align-items: center; justify-content: center; }
-.one-shelf-frame .cover-badge-library { top: -12px; right: -13px; }
+.one-shelf-frame .cover-badge { position: absolute; z-index: 2; width: 24px; height: 24px; box-sizing: border-box; border-radius: 12px; border: 2px solid var(--reader-bg); background: var(--reader-ok); color: #ffffff; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgb(24 22 20 / .18); }
+.one-shelf-frame .cover-badge-library { top: -9px; right: -10px; }
+.one-shelf-frame .cover-badge-mine { background: var(--reader-cta); }
 .one-shelf-frame .cover-badge-small { width: 20px; height: 20px; border-width: 1.5px; border-color: var(--reader-bg); top: -6px; right: -8px; }
 
 /* List view: every row the list's full width; titles and bylines of two lines at most. */
@@ -183,6 +186,31 @@
 .one-shelf-frame .account-invite h2 { margin: 0; font: 500 1.5rem/1.2 var(--serif); letter-spacing: -.02em; }
 .one-shelf-frame .account-invite p { margin: 0; font-size: .9375rem; color: var(--reader-secondary); }
 .one-shelf-frame .account-invite-actions { display: flex; flex-direction: column; gap: 4px; }
+
+/* Home-screen nudge ("Keep your library one tap away"): the invite's slot and look. */
+.one-shelf-frame .home-nudge { margin-top: 20px; padding: 20px; display: flex; flex-direction: column; gap: 14px; background: var(--reader-surface); border: 1px solid var(--reader-line); border-radius: 16px; }
+.one-shelf-frame .home-nudge-text { display: flex; flex-direction: column; gap: 6px; }
+.one-shelf-frame .home-nudge h2 { margin: 0; font: 500 1.5rem/1.2 var(--serif); letter-spacing: -.02em; }
+.one-shelf-frame .home-nudge p { margin: 0; font-size: .9375rem; color: var(--reader-secondary); }
+.one-shelf-frame .home-nudge-actions { display: flex; flex-direction: column; gap: 4px; }
+/* The iPhone steps: a bottom sheet like the scan pop-up. */
+.one-shelf-frame .home-nudge-sheet { position: fixed; inset: auto 0 0 0; margin: 0 auto; width: 100%; max-width: 480px; max-height: calc(100% - 16px); box-sizing: border-box;
+  padding: 12px 20px calc(28px + env(safe-area-inset-bottom)); border: 0; border-radius: 22px 22px 0 0; background: var(--reader-bg); color: var(--reader-ink);
+  box-shadow: 0 -8px 30px var(--panel-shadow); overflow-y: auto; flex-direction: column; gap: 14px; font-size: 1rem; line-height: 1.5; }
+.one-shelf-frame .home-nudge-sheet[open] { display: flex; animation: nudge-in 240ms cubic-bezier(.22, .8, .2, 1); }
+.one-shelf-frame .home-nudge-sheet::backdrop { background: var(--scrim); }
+@keyframes nudge-in { from { transform: translateY(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .one-shelf-frame .home-nudge-sheet[open] { animation: none; } }
+.one-shelf-frame .home-nudge-handle { flex: 0 0 auto; align-self: center; width: 40px; height: 4px; border-radius: 2px; background: var(--control-line); }
+.one-shelf-frame .home-nudge-sheet-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.one-shelf-frame .home-nudge-sheet-header h2 { margin: 0; font: 500 1.5rem/1.2 var(--serif); letter-spacing: -.025em; }
+.one-shelf-frame .home-nudge-close { flex: 0 0 44px; width: 44px; height: 44px; min-height: 44px; margin-right: -10px; padding: 0; border: 0; background: transparent; color: var(--reader-secondary); display: inline-flex; align-items: center; justify-content: center; }
+.one-shelf-frame .home-nudge-intro { margin: 0; color: var(--reader-secondary); font-size: .9375rem; }
+.one-shelf-frame .home-nudge-steps { margin: 0; padding: 0; list-style: none; counter-reset: nudge-step; display: flex; flex-direction: column; gap: 12px; }
+.one-shelf-frame .home-nudge-steps li { counter-increment: nudge-step; position: relative; padding: 12px 14px 12px 54px; border: 1px solid var(--reader-line); border-radius: 12px; background: var(--reader-surface); display: flex; flex-direction: column; gap: 2px; }
+.one-shelf-frame .home-nudge-steps li::before { content: counter(nudge-step); position: absolute; left: 14px; top: 12px; width: 28px; height: 28px; border-radius: 50%; background: var(--reader-accent); color: var(--reader-on); font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.one-shelf-frame .home-nudge-steps strong { font-weight: 600; }
+.one-shelf-frame .home-nudge-steps span { font-size: .875rem; color: var(--reader-secondary); }
 
 /* Viewed before */
 .one-shelf-frame .viewed-before { margin-top: 18px; }
@@ -217,14 +245,14 @@
 .one-shelf-frame .panel-person { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .one-shelf-frame .panel-avatar { flex: 0 0 36px; width: 36px; height: 36px; border-radius: 18px; background: var(--pressed-bg); color: var(--reader-accent); display: inline-flex; align-items: center; justify-content: center; }
 .one-shelf-frame .panel-email { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.one-shelf-frame .panel-library { display: flex; align-items: center; gap: 10px; }
+.one-shelf-frame .panel-library { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .one-shelf-frame .panel-library-icon { flex: 0 0 36px; width: 36px; height: 36px; box-sizing: border-box; border-radius: 8px; background: var(--reader-fill); border: 1px solid var(--control-line); color: var(--reader-secondary); display: inline-flex; align-items: center; justify-content: center; }
-.one-shelf-frame .panel-library-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-.one-shelf-frame .panel-library-name strong { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.one-shelf-frame .panel-library-name { flex: 1 1 8.5rem; min-width: 0; display: flex; flex-direction: column; }
+.one-shelf-frame .panel-library-name strong { font-weight: 600; line-height: 1.3; overflow-wrap: break-word; }
 .one-shelf-frame .panel-library-name span { font-size: .875rem; color: var(--reader-muted); }
-.one-shelf-frame .panel-library .home-text-button { flex: 0 0 auto; }
-.one-shelf-frame .light-toggle { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--control-line); border-radius: 12px; overflow: hidden; }
-.one-shelf-frame .light-toggle button { height: 46px; min-height: 46px; min-width: 0; padding: 0 4px; border: 0; border-radius: 0; background: var(--reader-surface); color: var(--reader-secondary); font-weight: 400; font-size: .875rem; line-height: 1.2; font-family: inherit; }
+.one-shelf-frame .panel-library .home-text-button { flex: 0 0 auto; margin-left: auto; }
+.one-shelf-frame .light-toggle { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--control-line); border-radius: 8px; overflow: hidden; }
+.one-shelf-frame .light-toggle button { height: 42px; min-height: 42px; min-width: 0; padding: 0 4px; border: 0; border-radius: 0; background: var(--reader-surface); color: var(--reader-secondary); font-weight: 400; font-size: .875rem; line-height: 1.2; font-family: inherit; }
 .one-shelf-frame .light-toggle button + button { border-left: 1px solid var(--control-line); }
 .one-shelf-frame .light-toggle button[aria-pressed='true'] { background: var(--pressed-bg); color: var(--pressed-ink); font-weight: 600; }
 .one-shelf-frame .light-toggle button:focus-visible { outline-offset: -3px; }
@@ -238,6 +266,8 @@
 @media (prefers-reduced-motion: reduce) {
   .one-shelf-frame .side-panel[open] { animation: none; }
   .one-shelf-frame .spine-row { scroll-behavior: auto; }
+  .one-shelf-frame .cover3d { transition: none; }
+  .one-shelf-frame .cover3d:hover, .one-shelf-frame .cover3d:focus-visible { transform: none; }
   .one-shelf-frame .is-arriving, .one-shelf-frame .is-arriving *, .one-shelf-frame .is-arriving::before,
   .one-shelf-frame .is-turning-solid, .one-shelf-frame .is-turning-solid * { animation: none !important; }
 }
@@ -259,10 +289,11 @@
   align-items: stretch;
   padding-top: 6px;
 }
-.one-shelf-frame .has-library .bay-books > li { flex-direction: column; justify-content: flex-start; align-items: center; gap: 4px; min-width: 0; padding-bottom: 16px; }
+.one-shelf-frame .has-library .bay-books > li { flex-direction: column; justify-content: flex-start; align-items: center; gap: 6px; min-width: 0; padding-bottom: 14px; }
 /* "Not in your library" may use part of the gap beside its column (18 px or more), so it seldom needs a second line. */
 .one-shelf-frame .has-library .bay-books > li > .cover-answer { margin-inline: -6px; }
-.one-shelf-frame .cover-answer { display: block; font-size: .75rem; line-height: 1.3; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+.one-shelf-frame .cover-answer { display: block; font-size: .72rem; line-height: 1.25; font-weight: 500; text-align: center; color: var(--reader-muted); overflow-wrap: anywhere; }
+.one-shelf-frame .cover-answer[data-found='true'] { color: var(--reader-ok); font-weight: 600; }
 
 .one-shelf-frame .home-library-row, .one-shelf-frame .home-library-prompt h2 {
   display: flex;
@@ -278,15 +309,16 @@
 /* The caption sits in the name's own top padding, so it clears a name of any number of lines and any text size (one 14 px line: 44 px). */
 .one-shelf-frame .home-library-row .home-library { box-sizing: border-box; min-height: 44px; padding: 12px 0; display: flex; align-items: center; }
 .one-shelf-frame .home-library-tile { flex: 0 0 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--control-line); border-radius: 8px; }
+.one-shelf-frame .home-choose-library { justify-content: flex-start; gap: 6px; padding-left: 0; font-size: .875rem; }
 .one-shelf-frame .home-library-prompt {
   display: grid;
   gap: 8px;
   max-width: 28rem;
-  border: 1px solid var(--answer-found-line);
-  border-radius: 14px;
-  padding: 12px 14px;
+  border: 1px solid var(--reader-line);
+  border-radius: 10px;
+  padding: 14px 16px;
   margin: 12px 0;
-  background: var(--pressed-bg);
+  background: var(--reader-fill);
   color: var(--reader-ink);
 }
 .one-shelf-frame .home-library-prompt h2 { margin: 0; font: 600 1rem/1.35 var(--sans); }
@@ -306,8 +338,8 @@
 .one-shelf-frame .desk-settings { display: inline-flex; align-items: center; gap: 8px; }
 
 @media (hover: hover) and (pointer: fine) {
-  .one-shelf-frame :where(.cover3d, .shelf-list-item, .viewed-spine, .library-row, .panel-row):hover:not(:focus-visible) {
-    outline: 2px solid var(--reader-accent);
+  .one-shelf-frame :where(.shelf-list-item, .viewed-spine, .library-row, .panel-row):hover:not(:focus-visible) {
+    outline: 1.5px solid var(--reader-accent);
     outline-offset: 2px;
   }
   /* The picker's list scrolls: a ring outside the row would be cut off at both sides. */

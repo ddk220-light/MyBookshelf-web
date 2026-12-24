@@ -8,7 +8,7 @@ import type { PublicBook } from '../../types';
 import { entryMarkKeys, forgetLibraryMarks, markBookKeys } from './useLibraryMarks';
 import type { ResultEntry } from './searchResults';
 
-const LIBRARY = { id: 'koha:anna', name: 'Anna Centenary Library', city: 'Chennai', region: null, country: 'IN', health: 'operational',
+const LIBRARY = { id: 'koha:anna', name: 'Anna Centenary Library', city: 'Chennai', region: null, country: 'IN', health: 'operational', catalogUrl: 'https://catalog.example.test/',
   capabilities: { catalogLookup: true, publicAvailability: true, copyCounts: true, locationAvailability: true, callNumber: true, catalogLink: true } };
 const UNREADABLE = { ...LIBRARY, id: 'directory:plain', name: 'Plain Library', capabilities: { ...LIBRARY.capabilities, publicAvailability: false } };
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
@@ -71,6 +71,8 @@ const searchFor = async (text: string) => {
 };
 const status = () => screen.getByText((_, element) => element?.getAttribute('role') === 'status' && element.getAttribute('aria-live') === 'polite');
 const line = () => document.querySelector('.results-library');
+// Once the check has ended the line is the library's verdict for these results.
+const verdict = () => document.querySelector('.results-verdict');
 const badges = () => [...document.querySelectorAll('.search-results .cover-badge-library')].map(badge => badge.closest('a')!.getAttribute('aria-label'));
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); sessionStorage.clear(); forgetLibraryMarks(); clearSearchMemory(); });
@@ -99,8 +101,10 @@ describe('background check for search results', () => {
     marks[0].stream.line({ type: 'mark', bookKey: 'v1:openlibrary:OL99W', answer: 'found' });
     marks[0].stream.line({ type: 'done', unchecked: [PUBLIC[1].bookKey], notFound: [PUBLIC[0].bookKey], couldntCheck: [PUBLIC[1].bookKey] });
     marks[0].stream.end();
-    await waitFor(() => expect(line()).not.toHaveTextContent('Looking'));
-    expect(line()).not.toHaveTextContent('Looking');
+    // The check ended: the "Looking in…" line gives way to the verdict.
+    await waitFor(() => expect(verdict()).toHaveTextContent('Anna Centenary Library has 1 of these books.'));
+    expect(line()).toBeNull();
+    expect(document.body.textContent).not.toContain('Looking');
     expect(badges()).toHaveLength(1);
     expect(status()).toHaveTextContent('3 books. 1 book in Anna Centenary Library');
     expect(screen.getByText('Not in your library', { selector: '.cover-answer' })).toBeVisible();
@@ -213,7 +217,7 @@ describe('background check for search results', () => {
     marks[0].stream.line({ type: 'mark', bookKey: PUBLIC[1].bookKey, answer: 'found' });
     marks[0].stream.line({ type: 'done', unchecked: [] });
     marks[0].stream.end();
-    await waitFor(() => expect(line()).not.toHaveTextContent('Looking'));
+    await waitFor(() => expect(verdict()).toHaveTextContent('Anna Centenary Library has 1 of these books.'));
     const results = screen.getByRole('region', { name: 'Search results' });
     fireEvent.click(within(results).getByRole('link', { name: 'Wings of Fire by Dale Brown' }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/app/books/'));
@@ -222,6 +226,8 @@ describe('background check for search results', () => {
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(marks).toHaveLength(1);
     expect(screen.getByText('In your library', { selector: '.cover-answer' })).toBeVisible();
+    // The verdict is still there after Back.
+    expect(verdict()).toHaveTextContent('Anna Centenary Library has 1 of these books.');
   });
 
   it('a new search, clearing and changing library each stop the running check', async () => {
@@ -242,7 +248,7 @@ describe('background check for search results', () => {
     expect(marks).toHaveLength(2);
   });
 
-  it('any failure ends quietly: the line goes, badges already shown stay, nothing says "not found"', async () => {
+  it('a failure after a find: the line gives the find, badges already shown stay, nothing says "not found"', async () => {
     const { marks } = stubApi();
     seed();
     renderHome();
@@ -253,22 +259,61 @@ describe('background check for search results', () => {
     await waitFor(() => expect(badges()).toHaveLength(1));
     marks[0].stream.raw('{"type":"mark","bookKey":');
     marks[0].stream.end();
-    await waitFor(() => expect(line()).not.toHaveTextContent('Looking'));
+    await waitFor(() => expect(verdict()).toHaveTextContent('Anna Centenary Library has 1 of these books.'));
+    expect(document.body.textContent).not.toContain('Looking');
     expect(badges()).toEqual(['Wings of Fire by A. P. J. Abdul Kalam, in Anna Centenary Library']);
     expect(document.body.textContent).not.toMatch(/not (found|in)|couldn/i);
   });
 
-  it('an HTTP error leaves no line and no badges', async () => {
+  it('an HTTP error says "couldn’t check" with Try again, never "not found", and shows no badges', async () => {
     const { marks } = stubApi({ marksStatus: 503 });
     seed();
     renderHome();
     await screen.findByText('Anna Centenary Library');
     await searchFor('wings of fire');
     await screen.findByRole('region', { name: 'Search results' });
-    await waitFor(() => expect(status()).toHaveTextContent(/^3 books$/));
-    expect(line()?.textContent || '').toBe('');
+    const words = 'Couldn’t check Anna Centenary Library right now. This does not mean the book is missing.';
+    await waitFor(() => expect(verdict()).toHaveTextContent(words));
+    expect(status()).toHaveTextContent('3 books. ' + words);
+    expect(within(verdict() as HTMLElement).getByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/not (found|in)/i);
+    expect(line()).toBeNull();
     expect(badges()).toEqual([]);
     expect(marks).toHaveLength(0);
+  });
+
+  it('the verdict: "not found for this search" only when the catalog was searched; Try again asks once more; a skipped check says nothing', async () => {
+    const { marks } = stubApi();
+    seed();
+    renderHome();
+    await screen.findByText('Anna Centenary Library');
+    await searchFor('wings of fire');
+    await waitFor(() => expect(marks).toHaveLength(1));
+    // Over budget or out of time: every book "couldn't check".
+    marks[0].stream.line({ type: 'done', unchecked: PUBLIC.map(book => book.bookKey), notFound: [], couldntCheck: PUBLIC.map(book => book.bookKey) });
+    marks[0].stream.end();
+    await waitFor(() => expect(verdict()).toHaveTextContent('Couldn’t check Anna Centenary Library right now. This does not mean the book is missing.'));
+    expect(within(verdict() as HTMLElement).getByRole('link', { name: 'Search the library’s catalog yourself' })).toHaveAttribute('rel', 'noreferrer');
+    fireEvent.click(within(verdict() as HTMLElement).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(marks).toHaveLength(2));
+    expect(marks[1].body).toEqual(marks[0].body);
+    await waitFor(() => expect(line()).toHaveTextContent('Looking in Anna Centenary Library…'));
+    // The catalog answered and nothing here matched (one definite, two rows that did not match).
+    marks[1].stream.line({ type: 'done', unchecked: [PUBLIC[1].bookKey, PUBLIC[2].bookKey], notFound: [PUBLIC[0].bookKey], couldntCheck: [] });
+    marks[1].stream.end();
+    const none = 'Not found in Anna Centenary Library’s catalog for this search. Open a book to check it by itself.';
+    await waitFor(() => expect(verdict()).toHaveTextContent(none));
+    expect(status()).toHaveTextContent('3 books. ' + none);
+    expect(within(verdict() as HTMLElement).queryByRole('button')).toBeNull();
+
+    // A check the server did not run gives no verdict at all.
+    await searchFor('dragonet');
+    await waitFor(() => expect(marks).toHaveLength(3));
+    marks[2].stream.line({ type: 'done', unchecked: PUBLIC.map(book => book.bookKey), notFound: [], couldntCheck: [], skipped: true });
+    marks[2].stream.end();
+    await waitFor(() => expect(status()).toHaveTextContent(/^3 books$/));
+    expect(verdict()).toBeNull();
+    expect(line()?.textContent || '').toBe('');
   });
 
   it('no library chosen, or one whose catalog cannot be read: no request and no line', async () => {

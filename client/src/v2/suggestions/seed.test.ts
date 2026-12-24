@@ -23,8 +23,8 @@ describe('bundled suggestions seed list (shared/suggestions-seed.json)', () => {
     expect(new Set(SEED_SUGGESTIONS.map(book => authorKey(book.authors[0]))).size).toBe(SEED_SUGGESTIONS.length);
   });
 
-  it('opens with the five books on the approved first-open boards', () => {
-    expect(SEED_SUGGESTIONS.slice(0, 5).map(book => book.title)).toEqual(['Wings of Fire', 'Ponniyin Selvan', 'The God of Small Things', 'Malgudi Days', 'The White Tiger']);
+  it('opens with the five genre-diverse cold-open books', () => {
+    expect(SEED_SUGGESTIONS.slice(0, 5).map(book => book.title)).toEqual(['The Immortals of Meluha', 'Sapiens', 'Project Hail Mary', 'The Palace of Illusions', 'The White Tiger']);
   });
 });
 

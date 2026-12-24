@@ -1,11 +1,11 @@
 import ISBN from 'isbn3';
-import { cachedTask, getText } from './http.js';
+import { cachedTask, getJson, getText, operationDeadline } from './http.js';
 import { attributes, catalogError, firstIsbn, text } from './catalogMarkup.js';
+import { classifyHttpFailure, sanitizeCatalogTerm } from './connectorBase.js';
 import { validateAndNormalize } from '../isbn.js';
 import { kalnetTransportOptions } from './kalnet-tls.js';
 
 const KALNET = 'https://kalnet.kshec.kerala.gov.in/vufind';
-const SOMAIYA = 'https://koha-opac.somaiya.edu';
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const DEADLINE_MS = 45_000;
 const MAX_DETAILS = 6;
@@ -13,21 +13,50 @@ const titleKey = value => text(value).split(/\s*[:/]\s*/)[0].toLocaleLowerCase()
 const labelKey = value => text(value).replace(/\s*-\s*$/, '').toLocaleLowerCase();
 
 function settings(library) {
-  const base = String(library.baseUrl || '').replace(/\/+$/, '');
-  if (![KALNET, SOMAIYA].includes(base)) throw catalogError('Unrecognized VuFind catalog');
+  const raw = String(library?.baseUrl || '').replace(/\/+$/, '');
+  let parsed;
+  try { parsed = new URL(raw); } catch { /* rejected below */ }
+  if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw catalogError('Unrecognized VuFind catalog', 'CATALOG_CONFIGURATION_REQUIRED');
+  }
+  const base = raw;
+  const isKalnet = base === KALNET;
   const safeValue = value => typeof value === 'string' && value.length > 0 && value.length <= 250 && !/["\\\x00-\x1f]/.test(value);
-  if (!safeValue(library.vufindInstitution) || base === KALNET && !safeValue(library.vufindBuilding)) throw catalogError('Missing VuFind library scope');
-  const filters = [`institution:"${library.vufindInstitution}"`];
-  if (base === KALNET) filters.push(`building:"${library.vufindBuilding}"`);
-  return { base, filters, isKalnet: base === KALNET };
+  const filters = [];
+  if (library.vufindInstitution != null && library.vufindInstitution !== '') {
+    if (!safeValue(library.vufindInstitution)) throw catalogError('Invalid VuFind institution scope');
+    filters.push(`institution:"${library.vufindInstitution}"`);
+  } else if (isKalnet) {
+    throw catalogError('Missing VuFind library scope');
+  }
+  if (library.vufindBuilding != null && library.vufindBuilding !== '') {
+    if (!safeValue(library.vufindBuilding)) throw catalogError('Invalid VuFind building scope');
+    filters.push(`building:"${library.vufindBuilding}"`);
+  } else if (isKalnet) {
+    throw catalogError('Missing VuFind library scope');
+  }
+  return { base, filters, isKalnet, useApi: library.vufindApi === true };
 }
 
 export function vufindSearchUrl(library, query, type = 'Title', page = 1) {
   const { base, filters } = settings(library);
   const url = new URL(`${base}/Search/Results`);
-  url.searchParams.set('lookfor', text(query).slice(0, 200));
+  const cleaned = sanitizeCatalogTerm(text(query), { maxLength: 200 });
+  url.searchParams.set('lookfor', cleaned);
   url.searchParams.set('type', ['ISN', 'AllFields'].includes(type) ? type : 'Title');
-  url.searchParams.set('limit', '10');
+  url.searchParams.set('limit', '20');
+  for (const filter of filters) url.searchParams.append('filter[]', filter);
+  if (page > 1) url.searchParams.set('page', String(page));
+  return url.toString();
+}
+
+export function vufindApiSearchUrl(library, query, type = 'AllFields', page = 1) {
+  const { base, filters } = settings(library);
+  const url = new URL(`${base}/api/v1/search`);
+  url.searchParams.set('lookfor', sanitizeCatalogTerm(text(query), { maxLength: 200 }));
+  url.searchParams.set('type', ['ISN', 'AllFields', 'Title'].includes(type) ? type : 'AllFields');
+  url.searchParams.set('limit', '20');
+  for (const field of ['id', 'title', 'authors', 'isbns', 'formats']) url.searchParams.append('field[]', field);
   for (const filter of filters) url.searchParams.append('filter[]', filter);
   if (page > 1) url.searchParams.set('page', String(page));
   return url.toString();
@@ -41,8 +70,65 @@ function recordUrl(library, id) {
 
 async function readHtml(url, deadlineAt) {
   const response = await getText(url, { deadlineAt, redirect: 'manual', maxResponseBytes: 2_000_000, ...kalnetTransportOptions(url) });
-  if (!response.ok) throw catalogError(`VuFind catalog response ${response.status}`, [401, 403, 429].includes(response.status) ? 'CATALOG_PROVIDER_BLOCKED' : 'CATALOG_UNRECOGNIZED');
+  const failure = classifyHttpFailure(response, response.text, { label: 'VuFind' });
+  if (failure) throw failure;
   return response.text;
+}
+
+async function readApiJson(url, deadlineAt) {
+  const response = await getJson(url, { deadlineAt, redirect: 'manual', retries: 0, maxResponseBytes: 2_000_000, ...kalnetTransportOptions(url) });
+  const failure = classifyHttpFailure(response, response.text, { label: 'VuFind' });
+  if (failure) throw failure;
+  if (response.unreadable || !response.json || typeof response.json !== 'object') {
+    throw catalogError('VuFind API did not return readable JSON');
+  }
+  return response.json;
+}
+
+function apiAuthors(value) {
+  if (!value) return [];
+  if (typeof value === 'string') return text(value) ? [text(value)] : [];
+  if (Array.isArray(value)) return [...new Set(value.map(text).filter(Boolean))];
+  if (typeof value === 'object') {
+    const names = [];
+    for (const group of [value.primary, value.secondary, value.corporate]) {
+      if (group && typeof group === 'object' && !Array.isArray(group)) names.push(...Object.keys(group));
+      else if (Array.isArray(group)) names.push(...group);
+    }
+    return [...new Set(names.map(text).filter(Boolean))];
+  }
+  return [];
+}
+
+export function parseVufindApiSearch(json, library) {
+  if (!json || typeof json !== 'object' || json.status !== 'OK' || !Number.isSafeInteger(json.resultCount) || json.resultCount < 0) {
+    throw catalogError('Unrecognized VuFind API search response');
+  }
+  if (json.resultCount === 0) return { records: [], total: 0 };
+  if (!Array.isArray(json.records)) throw catalogError('Incomplete VuFind API search response');
+  const seen = new Set();
+  const records = [];
+  for (const item of json.records) {
+    const recordId = String(item?.id ?? '');
+    const title = text(item?.title);
+    if (!ID.test(recordId) || !title) continue;
+    if (seen.has(recordId)) continue;
+    seen.add(recordId);
+    const isbns = [...new Set((Array.isArray(item.isbns) ? item.isbns : []).map(firstIsbn).filter(Boolean))];
+    const formats = (Array.isArray(item.formats) ? item.formats : []).map(text).filter(Boolean);
+    records.push({
+      recordId,
+      title,
+      authors: apiAuthors(item.authors),
+      isbn: isbns[0] || null,
+      ...(isbns.length > 1 ? { isbns } : {}),
+      ...(formats[0] ? { format: formats[0] } : {}),
+      catalogUrl: recordUrl(library, recordId),
+      catalogLinkKind: 'record',
+    });
+  }
+  if (json.resultCount > 0 && !records.length) throw catalogError('Incomplete VuFind API search records');
+  return { records, total: json.resultCount };
 }
 
 function coins(html) {
@@ -72,7 +158,7 @@ function recordIdFromHref(library, href) {
 export function parseVufindSearch(html, library) {
   const { filters } = settings(library);
   const applied = [...html.matchAll(/<input\b([^>]*)>/gi)].map(m => attributes(m[1])).filter(a => a.name === 'filter[]').map(a => a.value);
-  if (!filters.every(f => applied.includes(f)) || applied.some(f => /^(?:institution|building):/.test(f) && !filters.includes(f))) throw catalogError('VuFind did not confirm the selected library filters');
+  if (filters.length && (!filters.every(f => applied.includes(f)) || applied.some(f => /^(?:institution|building):/.test(f) && !filters.includes(f)))) throw catalogError('VuFind did not confirm the selected library filters');
   const plain = text(html);
   const zero = /Your search[\s\S]*?did not match any resources\./i.test(plain);
   const totalMatch = plain.match(/Showing\s+[\d,]+\s*-\s*[\d,]+\s+results\s+of\s+([\d,]+)/i);
@@ -101,6 +187,10 @@ export function parseVufindSearch(html, library) {
 }
 
 async function search(library, query, type, deadlineAt, page = 1) {
+  if (settings(library).useApi) {
+    const url = vufindApiSearchUrl(library, query, type, page);
+    return cachedTask(`vufind:api:${url}`, async () => parseVufindApiSearch(await readApiJson(url, deadlineAt), library), { deadlineAt });
+  }
   const url = vufindSearchUrl(library, query, type, page);
   return cachedTask(`vufind:search:${url}`, async () => parseVufindSearch(await readHtml(url, deadlineAt), library), { deadlineAt });
 }
@@ -192,7 +282,7 @@ export function parseVufindRecord(html, library, id, { confirmedMemberRecord = f
 // Up to ten rows; a search that lists more is flagged (`hasMore`), so the
 // shortened list never stands for the whole search.
 export async function searchCatalog(library, query) {
-  const result = await search(library, query, 'Title', Date.now() + DEADLINE_MS);
+  const result = await search(library, query, 'Title', operationDeadline(DEADLINE_MS));
   const rows = result.records.slice(0, 10).map(book => ({ ...book, observation: {
     outcome: 'in_catalog', matchKind: 'verified_work', recognizedExact: true, catalogUrl: recordUrl(library, book.recordId), catalogLinkKind: 'record',
   } }));
@@ -204,14 +294,14 @@ export async function searchCatalog(library, query) {
 // building), so every row is a record of this library.
 const SEARCH_TYPE = 'AllFields';
 export async function librarySearch(library, term) {
-  const result = await search(library, term, SEARCH_TYPE, Date.now() + DEADLINE_MS);
+  const result = await search(library, term, SEARCH_TYPE, operationDeadline(DEADLINE_MS));
   return result.records.map(book => ({ ...book, observation: {
     outcome: 'in_catalog', matchKind: 'verified_work', recognizedExact: true, catalogUrl: recordUrl(library, book.recordId), catalogLinkKind: 'record',
   } }));
 }
 
 export async function resolveCatalogRecord(library, id) {
-  const deadlineAt = Date.now() + DEADLINE_MS;
+  const deadlineAt = operationDeadline(DEADLINE_MS);
   const value = await detail(library, String(id), deadlineAt);
   // Some catalogs index only ISBN-10 even though their record metadata can be
   // normalized to ISBN-13. Re-prove membership after cache expiry using both
@@ -245,7 +335,7 @@ function aggregate(books, incomplete) {
 
 export async function checkAvailability(library, isbn, title, author) {
   settings(library);
-  const deadlineAt = Date.now() + DEADLINE_MS;
+  const deadlineAt = operationDeadline(DEADLINE_MS);
   const normalized = validateAndNormalize(isbn);
   const candidates = new Map();
   let incomplete = false;

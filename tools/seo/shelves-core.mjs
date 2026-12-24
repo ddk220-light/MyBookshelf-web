@@ -94,12 +94,12 @@ export function correctBookSlugs(books) {
 
 // An academic library is asked a mix of academic and general books; any other
 // library is asked the general books first. This only orders the questions.
-const ACADEMIC = /universit|college|institut|\biit\b|\bnit\b|\biim\b|\biiit|\biiser|\baiims|school of|academy|vidyapith|polytechnic|medical|engineering|technolog|research|faculty|nursing|pharmac|law school|management/i;
+const ACADEMIC = /universit|college|institut|\biit\b|\bnit\b|\biim\b|\biiit|\biiser|\baiims|school of|academy|vidyapith|vidyapeeth|vishwavidy?alaya|vishwavidhyalaya|viswa mahavidyalaya|visva-bharati|polytechnic|medical|engineering|technolog|research|faculty|nursing|pharmac|law school|management/i;
 export const libraryKind = name => ACADEMIC.test(String(name || '')) ? 'academic' : 'public';
 
 // Names that are not enough for a public page on their own.
 const GENERIC_NAME = /^\s*(?:the\s+)?(?:central|main|university|college|institute|general|reference|district|public)?\s*library\s*[.,]?\s*$/i;
-const PART_OF_LIBRARY = /\bdepartment of\b|\buniversity department\b|\bdept\.?\b|\bschool of (?!management)|\bcentre for\b|\bcenter for\b|^cusat — (?!university library)/i;
+const PART_OF_LIBRARY = /\bdepartment of\b|\buniversity department\b|\bdept\.?\b|\bdivision library\b|(?<!national law )\bschool of (?!management)|(?<!national )\bcent(?:re|er) for (?!management development\b)|^cusat — (?!university library)/i;
 
 /**
  * How well known a library is, from its directory name only (higher first).
@@ -111,13 +111,15 @@ const PART_OF_LIBRARY = /\bdepartment of\b|\buniversity department\b|\bdept\.?\b
 export function libraryScore(entry) {
   const name = String(entry?.name || '');
   if (!name || GENERIC_NAME.test(name) || PART_OF_LIBRARY.test(name)) return null;
-  if (/vidyalaya|\bkv\b|\bschool\b(?! of)/i.test(name)) return 20;
-  if (/state central|central state library|state library|centenary library|connemara|national library|city central|srs central|harekrushna mahtab|narmad central/i.test(name)) return 100;
-  if (/\b(iit|iim|nit|iiit|iiser|aiims|niper|iisc)\b|indian institute of (technology|management|science)|national institute of technology|national law|tata institute/i.test(name)) return 90;
+  if (/\bvidyalaya\b|\bkv\b|\bschool\b(?! of)/i.test(name) && !/national law school/i.test(name)) return 20;
+  if (/state central|central state library|state library|centenary library|connemara|national library|city central|srs central|harekrushna mahtab|narmad central|national medical library|ndmc central/i.test(name)) return 100;
+  if (/\b(iit|iim|nit|iiit|iiser|aiims|niper|iisc|bits|nsut|lhmc|nibm|mica|iips)\b|birla institute of technology|indian institute of (technology|management|science|advanced)|national institute of (technology|bank management)|international institute for population|national law|tata institute|gokhale institute|sree chitra tirunal|national centre for disease/i.test(name)) return 90;
   if (/central university/i.test(name)) return 85;
   const academic = ACADEMIC.test(name);
   if (!academic && /public library|district library|municipal|pustakal|granthagar|granthalaya|research library/i.test(name)) return 85;
-  if (/universit/i.test(name)) return 75;
+  if (entry?.platform === 'discovery-community') return 80;
+  if (/universit|vishwavidy?alaya|vishwavidhyalaya|viswa mahavidyalaya|vidyapeeth|vidyapith|visva-bharati/i.test(name)) return 75;
+  if (String(entry?.id || '').startsWith('egranthalaya:universities-')) return 75;
   if (academic) return 50;
   if (/central library/i.test(name)) return 60;
   return 40;

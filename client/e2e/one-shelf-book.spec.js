@@ -136,7 +136,8 @@ test.describe('One-shelf book page', () => {
     await expect(card.getByRole('link', { name: /catalog/i })).toHaveAttribute('href', reply.catalogUrl || LINKED_LIBRARY.catalogUrl);
     await expect(card.getByRole('button', { name: 'Try again' })).toHaveCount(reply.answer === 'unknown' || reply.status === 503 ? 1 : 0);
     await expect(card.getByRole('heading', { name: label })).toBeVisible();
-    expect(await card.textContent()).not.toMatch(/cop(y|ies)|due|floor|shelf \d/i);
+    // No copy counts, due dates or shelf places (the share row's "Copy link" is a button, not a count).
+    expect(await card.textContent()).not.toMatch(/cop(y|ies)(?! link)|due|floor|shelf \d/i);
     await expect(page.locator('p[role="status"]', { hasText: label })).toHaveCount(1);
     expect((await axe(page)).violations).toEqual([]);
   });

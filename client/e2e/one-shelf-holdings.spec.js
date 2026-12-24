@@ -68,6 +68,8 @@ const searchFor = async (page, text) => {
 };
 const results = page => page.getByRole('region', { name: 'Search results' });
 const statusLine = page => page.locator('.results-library');
+// What the library's check came to, in the same place once it has ended.
+const verdict = page => page.locator('.results-verdict');
 const everything = page => page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + JSON.stringify(history.state) + location.href);
 
 test.describe('One-shelf result badges', () => {
@@ -86,7 +88,8 @@ test.describe('One-shelf result badges', () => {
     expect((await axe(page)).violations).toEqual([]);
 
     await expect(results(page).locator('.cover-badge-library')).toHaveCount(3);
-    await expect(statusLine(page)).toHaveText('');
+    await expect(statusLine(page)).toHaveCount(0);
+    await expect(verdict(page)).toHaveText('Anna Centenary Library has 3 of these books.');
     await expect(results(page).getByText('In your library', { exact: true })).toHaveCount(3);
     await expect(page.locator('[role="status"][aria-live="polite"]')).toHaveText('9 books. 3 books in Anna Centenary Library');
     for (const book of RESULTS) await expect(results(page).getByRole('link', { name: label(book, found.includes(book.bookKey) && LINKED_LIBRARY), exact: true })).toBeVisible();
@@ -125,7 +128,8 @@ test.describe('One-shelf result badges', () => {
     expect(calls.checks.map(call => call.bookKey)).toEqual([RESULTS[2].bookKey]);
     await page.goBack();
     await expect(results(page).getByRole('link', { name: label(RESULTS[2], LINKED_LIBRARY) })).toBeVisible();
-    await expect(statusLine(page)).toHaveText('');
+    // The verdict is still there after Back, with no new request.
+    await expect(verdict(page)).toHaveText('Anna Centenary Library has 1 of these books.');
     await page.waitForTimeout(300);
     expect(calls.marks).toHaveLength(1);
   });
@@ -179,24 +183,39 @@ test.describe('One-shelf result badges', () => {
     await expect(results(page).getByRole('link')).toHaveCount(9);
     await page.waitForTimeout(300);
     expect(calls.marks).toHaveLength(2);
+    // The reader cut both checks short: that is no verdict on the library.
     await expect(statusLine(page)).toHaveText('');
+    await expect(verdict(page)).toHaveCount(0);
   });
 
-  test('a check that finds nothing, fails or breaks off ends quietly; badges already shown stay', async ({ page }) => {
+  test('a check that finds nothing says "not found for this search"; one that fails says "couldn’t check" with Try again; one that breaks off keeps its badge', async ({ page }) => {
     const replies = [{ delay: 300, found: [] }, { delay: 100, status: 503 },
-      { delay: 100, raw: lines([{ type: 'mark', bookKey: RESULTS[1].bookKey, answer: 'found' }]) + '{"type":"do' }];
+      { delay: 100, raw: lines([{ type: 'mark', bookKey: RESULTS[1].bookKey, answer: 'found' }]) + '{"type":"do' },
+      { delay: 100, found: [RESULTS[1].bookKey, RESULTS[2].bookKey] }];
     const calls = await setup(page, { marks: () => replies.shift() });
     await page.goto('/');
     await expect(page.locator('.home-library')).toHaveText(LINKED_LIBRARY.name);
-    for (const query of ['first', 'second', 'third']) {
-      await searchFor(page, query);
-      await expect(results(page).getByRole('link')).toHaveCount(9);
-      await expect.poll(() => calls.marks.length).toBe(['first', 'second', 'third'].indexOf(query) + 1);
-      await expect(statusLine(page)).not.toHaveText(/Looking/);
-    }
+    await searchFor(page, 'first');
+    await expect(verdict(page)).toHaveText('Not found in Anna Centenary Library’s catalog for this search. Open a book to check it by itself.');
+    // Never "the library does not have it", and nothing to try again.
+    await expect(verdict(page).getByRole('button')).toHaveCount(0);
+    await expect(page.locator('[role="status"][aria-live="polite"]')).toHaveText('9 books. Not found in Anna Centenary Library’s catalog for this search. Open a book to check it by itself.');
+    expect((await axe(page)).violations).toEqual([]);
+
+    await searchFor(page, 'second');
+    await expect.poll(() => calls.marks.length).toBe(2);
+    await expect(verdict(page)).toContainText('Couldn’t check Anna Centenary Library right now. This does not mean the book is missing.');
+    await expect(verdict(page).getByRole('link', { name: 'Search the library’s catalog yourself' })).toHaveAttribute('href', LINKED_LIBRARY.catalogUrl);
+    await expect(results(page).locator('.cover-badge-library')).toHaveCount(0);
+    expect((await axe(page)).violations).toEqual([]);
+    // Try again asks once more, about every book.
+    await verdict(page).getByRole('button', { name: 'Try again' }).click();
+    await expect.poll(() => calls.marks.length).toBe(3);
+    expect(calls.marks[2].books).toHaveLength(9);
+    // The reply broke off after one mark: the badge it brought stays and is counted.
     await expect(results(page).locator('.cover-badge-library')).toHaveCount(1);
-    await expect(statusLine(page)).toHaveText('');
-    await expect(page.getByText(/not (found|in)|couldn/i)).toHaveCount(0);
+    await expect(verdict(page)).toHaveText('Anna Centenary Library has 1 of these books.');
+    await expect(statusLine(page)).toHaveCount(0);
   });
 
   test('changing library stops the check, clears the badges and checks the open results again', async ({ page }) => {
@@ -214,7 +233,7 @@ test.describe('One-shelf result badges', () => {
     await expect(results(page).getByRole('link', { name: label(RESULTS[5], OTHER_LIBRARY) })).toBeVisible();
     await expect(results(page).locator('.cover-badge-library')).toHaveCount(2);
     await expect(results(page).getByRole('link', { name: label(RESULTS[0]), exact: true })).toBeVisible();
-    await expect(statusLine(page)).toHaveText('');
+    await expect(verdict(page)).toHaveText('Kalaignar Centenary Library has 2 of these books.');
     expect(calls.marks.map(call => call.libraryId)).toEqual([LINKED_LIBRARY.id, OTHER_LIBRARY.id]);
   });
 

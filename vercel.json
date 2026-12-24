@@ -10,7 +10,7 @@
   "crons": [
     {
       "path": "/api/internal/account-jobs",
-      "schedule": "43 * * * *"
+      "schedule": "0 9 1 * *"
     },
     {
       "path": "/api/internal/catalog-maintenance",
@@ -91,7 +91,7 @@
           "dest": "/app/index.html"
         },
         {
-          "src": "/(about|how-it-works|open-source|privacy|terms|support|libraries|books)",
+          "src": "/(about|how-it-works|open-source|privacy|terms|support|libraries|books|guides)",
           "dest": "/$1.html"
         },
         {
@@ -115,6 +115,10 @@
         {
           "src": "/books/([^/]+)",
           "dest": "/books/$1.html"
+        },
+        {
+          "src": "/guides/([^/]+)",
+          "dest": "/guides/$1.html"
         },
         {
           "handle": "filesystem"
@@ -189,6 +193,48 @@
       }
     },
     {
+      "source": "/go",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/go/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/app/books/:bookKey",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(WhatsApp|facebookexternalhit|Facebot|Twitterbot|Slackbot|TelegramBot|Discordbot|LinkedInBot|Applebot|vkShare|Pinterest|Embedly|Quora|Outbrain|W3C_Validator).*"
+        }
+      ],
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/select/:slug",
+      "has": [
+        {
+          "type": "query",
+          "key": "book"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(WhatsApp|facebookexternalhit|Facebot|Twitterbot|Slackbot|TelegramBot|Discordbot|LinkedInBot|Applebot|vkShare|Pinterest|Embedly|Quora|Outbrain|W3C_Validator).*"
+        }
+      ],
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
       "source": "/(.*)",
       "destination": {
         "service": "web"
@@ -211,6 +257,24 @@
     },
     {
       "source": "/api/:path*",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/go",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/go/:path*",
       "headers": [
         {
           "key": "X-Robots-Tag",

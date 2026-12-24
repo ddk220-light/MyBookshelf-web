@@ -46,6 +46,46 @@ export const exactKey = value => String(value || '').normalize('NFKD').replace(/
 /** A name without its common words ("Bancroft Public Library" -> "bancroft"); only ever proposed, never applied. */
 export const looseKey = value => String(value || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/&/g, ' ')
   .split(/[^a-z0-9]+/).filter(word => word && !COMMON.has(word)).join(' ');
+const fold = value => String(value || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/\s+/g, ' ').trim();
+const escRe = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * Deterministic structural variant key for comparing a catalog option against
+ * a directory entry whose city is known: strips a city prefix ("Auburn-...")
+ * or trailing city qualifier ("(Salem)", "[Ithaca]") matching `entry.city`,
+ * transposes trailing ", Town of" / ", Village of", and strips leading
+ * "The "/"Village of " or trailing "Association"/"Assn."/"District" ONLY when
+ * the result still carries the word "library" (so "Avon" never matches
+ * "Avon Free Library").
+ */
+export function structuralMemberMatch(optionText, entry) {
+  const city = fold(entry?.city);
+  const cleanOption = () => {
+    let text = fold(optionText);
+    // Transpose "Chester Public Library, Town of" -> "town of chester public library"
+    text = text.replace(/^(.+?),\s*(town of|village of)$/i, '$2 $1');
+    if (city) {
+      const c = escRe(city);
+      text = text.replace(new RegExp(`^${c}\\s*[-–—:]\\s*`, 'i'), '');
+      text = text.replace(new RegExp(`\\s*[(\\[]\\s*${c}\\s*[)\\]]$`, 'i'), '');
+    }
+    return text.trim();
+  };
+  const normLib = value => {
+    let text = fold(value);
+    text = text.replace(/^(.+?),\s*(town of|village of)$/i, '$2 $1');
+    text = text.replace(/^(?:the|village of)\s+/i, '');
+    if (city) {
+      const c = escRe(city);
+      text = text.replace(new RegExp(`\\s+of\\s+${c}(?:,\\s*[a-z ]+)?$`, 'i'), '');
+    }
+    text = text.replace(/\b(library)\s+(?:association|assn\.?|district|inc\.?)\b/i, '$1');
+    text = text.replace(/\s+/g, ' ').trim();
+    return /\blibrary\b/.test(text) ? exactKey(text) : '';
+  };
+  const optKey = normLib(cleanOption());
+  const entKey = normLib(entry?.name);
+  return Boolean(optKey && entKey && optKey === entKey);
+}
 const hostOf = value => { try { return new URL(value).hostname.toLowerCase(); } catch { return null; } };
 const idOf = entry => entry.directoryId || `${entry.platform}:${entry.slug}`;
 const readOk = result => result && !result.robots && result.wall === 'none' && Number.isInteger(result.status) && result.status >= 200 && result.status < 300;
@@ -130,6 +170,16 @@ export function proposeChanges({ catalogs, listed, hosts, results, imls = null }
         continue;
       }
       if (options.length > 1 || rivals.length > 1) { propose.push({ kind: 'member-ambiguous', id, note: `"${entry.name}" fits ${options.length} names of the list and ${rivals.length} entries` }); continue; }
+      const structural = listedNames.filter(option => structuralMemberMatch(option.text, entry));
+      const structuralRivals = structural.length === 1 ? members.filter(other => structuralMemberMatch(structural[0].text, other)) : [];
+      if (structural.length === 1 && structuralRivals.length === 1) {
+        matchedOptions.add(structural[0]);
+        if (waiting.has(id) && !applied.has(id)) {
+          apply.push({ id, kind: 'member-list-confirms', note: `named "${structural[0].text}"${structural[0].value ? ` (code ${structural[0].value})` : ''} in the catalog's own list of libraries on ${result.host} (the app's front-page check, ${result.date})` });
+          applied.add(id);
+        }
+        continue;
+      }
       const loose = listedNames.filter(option => looseKey(option.text) && looseKey(option.text) === looseKey(entry.name));
       if (loose.length) propose.push({ kind: 'member-loose-match', id, note: `"${entry.name}" may be ${loose.map(option => `"${option.text}" (${option.value})`).join(' or ')}: a person decides` });
       else if (waiting.has(id)) propose.push({ kind: 'member-not-listed', id, note: `"${entry.name}" is not in the catalog's own list on ${result.host}: it stays waiting` });

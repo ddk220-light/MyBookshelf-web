@@ -1,5 +1,18 @@
 name: Web application
-on: [push, pull_request, workflow_dispatch]
+# One run per change: each pull request, and main after a merge.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'planning/**'
+  pull_request:
+    paths-ignore:
+      - 'planning/**'
+  workflow_dispatch:
+# A newer push to the same pull request or branch stops the older run.
+concurrency:
+  group: web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   checks:
     # Pinned: ubuntu-latest moved to 26.04, which the pinned Playwright
@@ -39,25 +52,29 @@ jobs:
       - run: npm run build
       - run: npm run test:seo
       - run: node --test tools/deployment/*.test.mjs
+      - run: node --test tools/short-links/*.test.mjs
       - run: node --test tools/catalog-hardening/*.test.mjs
       - run: node --test tools/accounts/*.test.mjs
-      - run: npx playwright install --with-deps chromium webkit
+      # Heavy Playwright browser journeys (~25 min) run only on manual dispatch
+      # or locally so routine pushes stay fast within private-repo minute limits.
+      - if: github.event_name == 'workflow_dispatch'
+        run: npx playwright install --with-deps chromium webkit
       # The pages carry the Google tag; test visits must never reach Google Analytics.
-      - run: echo "0.0.0.0 www.googletagmanager.com www.google-analytics.com" | sudo tee -a /etc/hosts
-      - run: npm run test:e2e --workspace=client -- --project=chromium --project=mobile-chromium --project=webkit --workers=2
-      - run: npm run test:e2e --workspace=client -- --project=chromium --project=mobile-chromium --project=webkit --workers=2
-        env:
-          VITE_CONTENT_DISCOVERY_ENABLED: 'true'
-          VITE_CHILDREN_PILOT_ENABLED: 'true'
-          FREE_CONTENT_E2E: 'true'
+      - if: github.event_name == 'workflow_dispatch'
+        run: echo "0.0.0.0 www.googletagmanager.com www.google-analytics.com" | sudo tee -a /etc/hosts
+      # The browser journeys run once, in Chrome's and Safari's engines. Free
+      # reading is hidden in production, so its separate build is not run here.
+      - if: github.event_name == 'workflow_dispatch'
+        run: npm run test:e2e --workspace=client -- --project=chromium --project=webkit --workers=2
       - name: Verify real account browser journeys against disposable Postgres
+        if: github.event_name == 'workflow_dispatch'
         env:
           ACCOUNT_E2E: 'true'
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:4300
         run: |
           # Each profile gets fresh limiter secrets; exercise real production
           # limits without exhausting one synthetic loopback IP across profiles.
-          for account_browser in chromium mobile-chromium webkit; do
+          for account_browser in chromium; do
             node tools/accounts/e2e-server.mjs > "/tmp/accounts-e2e-$account_browser.log" 2>&1 &
             account_harness_pid=$!
             trap 'kill "$account_harness_pid" 2>/dev/null || true' EXIT

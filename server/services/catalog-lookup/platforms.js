@@ -147,8 +147,11 @@ export const PLATFORMS = Object.freeze({
     hostConcurrency: 1, minIntervalMs: 0, perMinute: 10,
   },
   libsys: {
+    // LibSys 10 SPA JSON keyword search (/searchResult/) after anonymous
+    // bootstrap (session/JWT/locationId cached per origin on the instance).
+    // Live-only while LibSys's terms are unread (server/data/catalog-policies.json).
     book: { deadlineMs: BOOK_DEADLINE_MS },
-    results: { strategy: 'none', maxRequests: 0, deadlineMs: 0, fewRequests: false },
+    results: { strategy: 'search', maxRequests: 6, deadlineMs: 20 * S, fewRequests: false },
     hostConcurrency: 1, minIntervalMs: 0, perMinute: 10,
   },
   aspen: {
@@ -173,7 +176,11 @@ export const PLATFORMS = Object.freeze({
     // its own host (a shared catalog's members, SHARE's above all, share
     // theirs). Polaris's vendor robots.txt template sets no Crawl-delay, nor
     // do the hosts without one; the robots policy would add one. A check's
-    // four requests fit the host gate's burst on a quiet host. Live-only where
+    // four requests fit the host gate's burst on a quiet host; a chain that
+    // lost its session or its rows is tried once more after a pause (ten
+    // requests at most for a book check, five to a chain with a redirect; a
+    // result mark's cap of 5 leaves no room for a second chain, so marks
+    // never retry). Live-only where
     // the library's terms are unread (server/data/catalog-policies.json).
     book: { deadlineMs: BOOK_DEADLINE_MS },
     results: { strategy: 'search', maxRequests: 5, deadlineMs: 20 * S, fewRequests: false },

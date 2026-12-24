@@ -5,10 +5,10 @@
 // the same book: two editions with the same title stay separate entries.
 import { isOnShelf } from '../../oneShelfState';
 import { coverAlternatives, groupSearchResults, normalizeAuthor, normalizeText } from '../../searchGroups';
-import type { PublicBook, RecentBook } from '../../types';
+import type { BookSearchFilters, PublicBook, RecentBook } from '../../types';
 import { bookEntry, type ShelfEntry } from '../home/shelfItems';
 
-export const RESULT_LIMIT = 9;
+export const RESULT_LIMIT = 12;
 
 export type ResultEntry = ShelfEntry & { mine: boolean };
 
@@ -28,11 +28,28 @@ export function matchesQuery(book: Pick<RecentBook, 'title' | 'authors'>, query:
 
 /**
  * Saved books shown first for this search, most recently added first: those
- * whose title or author matches every query word, and those that are the same
- * record (bookKey or ISBN-13) as a public result.
+ * whose title or author matches every query word (or active title/author/ISBN
+ * filters), and those that are the same record (bookKey or ISBN-13) as a public
+ * result.
  */
-export function ownMatches(savedBooks: readonly RecentBook[], query: string, publicBooks: readonly PublicBook[]): RecentBook[] {
-  return savedBooks.filter(saved => matchesQuery(saved, query) || publicBooks.some(book => isOnShelf([saved], book)))
+export function ownMatches(
+  savedBooks: readonly RecentBook[],
+  query: string,
+  publicBooks: readonly PublicBook[],
+  filters?: BookSearchFilters,
+): RecentBook[] {
+  const matchFilters = (saved: RecentBook) => {
+    if (!filters) return false;
+    const checks: boolean[] = [];
+    if (filters.title?.trim()) checks.push(matchesQuery({ title: saved.title, authors: [] }, filters.title));
+    if (filters.author?.trim()) checks.push(matchesQuery({ title: '', authors: saved.authors }, filters.author));
+    if (filters.isbn?.trim()) {
+      const digits = filters.isbn.replace(/[\s-]/g, '');
+      checks.push(Boolean(digits && saved.isbn13 && saved.isbn13.includes(digits)));
+    }
+    return checks.length > 0 && checks.every(Boolean);
+  };
+  return savedBooks.filter(saved => matchesQuery(saved, query) || matchFilters(saved) || publicBooks.some(book => isOnShelf([saved], book)))
     .slice().sort((a, b) => time(b.viewedAt) - time(a.viewedAt));
 }
 

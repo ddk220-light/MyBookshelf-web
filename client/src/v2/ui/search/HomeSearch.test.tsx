@@ -85,7 +85,7 @@ describe('search on the shelf', () => {
     renderHome();
     await searchFor('wings');
     expect(await screen.findByRole('region', { name: 'Searching' })).toBeInTheDocument();
-    expect(document.querySelectorAll('.ghost-book')).toHaveLength(9);
+    expect(document.querySelectorAll('.ghost-book')).toHaveLength(12);
     fireEvent.click(screen.getByRole('button', { name: 'Clear search and go back to my reading shelf' }));
     expect(await screen.findByRole('heading', { name: 'My reading shelf' })).toBeInTheDocument();
     expect(searches[0].signal?.aborted).toBe(true);
@@ -176,5 +176,36 @@ describe('search on the shelf', () => {
     // The search entry was replaced by the book: Back is the shelf.
     navigateRef!(-1);
     expect(await screen.findByRole('heading', { name: 'Ready to search' })).toBeInTheDocument();
+  });
+
+  it('expandable Filters panel sends structured fields, shows removable chips, and never leaks into URL or storage', async () => {
+    const searches = stubApi(() => Promise.resolve(json({ kind: 'candidates', candidates: PUBLIC, closestOnly: true })));
+    renderHome();
+    const toggle = await screen.findByRole('button', { name: 'Show search filters' });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const panel = screen.getByRole('form', { name: 'Refine your search' });
+    const authorInput = within(panel).getByLabelText('Author');
+    const subjectInput = within(panel).getByLabelText('Subject or topic');
+    const langSelect = within(panel).getByLabelText('Language');
+    fireEvent.change(authorInput, { target: { value: 'H. C. Verma' } });
+    fireEvent.change(subjectInput, { target: { value: 'Physics' } });
+    fireEvent.change(langSelect, { target: { value: 'eng' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search books' }));
+
+    const results = await screen.findByRole('region', { name: 'Search results' });
+    expect(screen.getByText('Showing the closest matching books')).toBeInTheDocument();
+    expect(searches).toHaveLength(1);
+    expect(searches[0]).toMatchObject({ author: 'H. C. Verma', subject: 'Physics', language: 'eng' });
+    // Filter values never leak into URL or browser storage.
+    expect(screen.getByTestId('location').textContent).not.toContain('Verma');
+    for (const store of [localStorage, sessionStorage]) for (let i = 0; i < store.length; i += 1)
+      expect(store.getItem(store.key(i)!)).not.toContain('Verma');
+
+    // Removing a chip re-runs the search without that filter.
+    fireEvent.click(within(results).getByRole('button', { name: 'Remove filter: Subject or topic: Physics' }));
+    await waitFor(() => expect(searches).toHaveLength(2));
+    expect(searches[1]).not.toHaveProperty('subject');
+    expect(searches[1]).toMatchObject({ author: 'H. C. Verma', language: 'eng' });
   });
 });

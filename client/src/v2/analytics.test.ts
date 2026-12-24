@@ -21,6 +21,9 @@ describe('analytics URL scrubbing', () => {
     expect(scrubAnalyticsUrl(`${O}/app/9780140328721`)).toBe(`${O}/app/[other]`);
     expect(scrubAnalyticsUrl(`${O}/Someone%20Typed%20This`)).toBe(`${O}/[other]`);
     expect(scrubAnalyticsUrl(`${O}/select/anna-centenary-library?next=/app/shelf`)).toBe(`${O}/select/anna-centenary-library`);
+    // A search typed on a library page (#find= with scripts, ?find= without) is never reported.
+    expect(scrubAnalyticsUrl(`${O}/select/anna-centenary-library?find=secret+book`)).toBe(`${O}/select/anna-centenary-library`);
+    expect(scrubAnalyticsUrl(`${O}/select/anna-centenary-library#find=secret%20book`)).toBe(`${O}/select/anna-centenary-library`);
     expect(scrubAnalyticsUrl(`${O}/app/privacy`)).toBe(`${O}/app/privacy`);
   });
   it('reports public pages by name and guides by slug; a typed address on the 404 page is not reported as typed', () => {

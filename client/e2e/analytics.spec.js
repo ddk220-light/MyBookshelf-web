@@ -6,8 +6,9 @@ import { GOOGLE_TAG_SNIPPET } from '../../shared/google-tag.mjs';
 //   VITE_ANALYTICS_ENABLED=true ANALYTICS_E2E=true npm run test:e2e --workspace=client -- analytics.spec.js
 // Vercel's script is replaced by a stand-in that reports page views through
 // the queued beforeSend hook, the way the real script does.
-// Google's script is replaced by an empty one: these journeys also run on the
-// live site and must not count as visits.
+// Only Vercel's production build carries the Google tag (shared/google-tag.mjs);
+// for a production run, Google's script is replaced by an empty one: these
+// journeys also run on the live site and must not count as visits.
 
 const STAND_IN = `(function () {
   var hook = null;
@@ -31,7 +32,23 @@ test('the default build loads no Vercel analytics and sets no cookie', async ({ 
   expect(await context.cookies()).toEqual([]);
 });
 
-test('the Google tag is on the app and the public pages, and the security policy lets it run', async ({ page }) => {
+test('the default build has no Google tag and asks Google for nothing', async ({ page }) => {
+  test.skip(process.env.VERCEL_ENV === 'production', 'Default (non-production) build only');
+  const google = [];
+  page.on('request', request => { if (/google(?:tagmanager|-analytics)\.com/.test(request.url())) google.push(request.url()); });
+  for (const path of ['/', '/app/account/sign-in', '/about', '/libraries/oakland-public-library', '/no-such-page']) {
+    const response = await page.goto(path);
+    expect(await response.text()).not.toContain('googletagmanager');
+    await expect(page.locator('h1, h2').first()).toBeAttached();
+    expect(await page.evaluate(() => [typeof window.gtag, typeof window.dataLayer])).toEqual(['undefined', 'undefined']);
+  }
+  await page.waitForLoadState('networkidle');
+  expect(google).toEqual([]);
+});
+
+// Production build only: VERCEL_ENV=production npm run test:e2e --workspace=client -- analytics.spec.js
+test('a production build has the Google tag on the app and the public pages, and the security policy lets it run', async ({ page }) => {
+  test.skip(process.env.VERCEL_ENV !== 'production', 'Requires a VERCEL_ENV=production build');
   await page.addInitScript(() => {
     window.__blocked = [];
     document.addEventListener('securitypolicyviolation', event => window.__blocked.push(event.effectiveDirective + ' ' + event.blockedURI));
@@ -46,13 +63,15 @@ test('the Google tag is on the app and the public pages, and the security policy
 });
 
 test('a book search is a key event without the words searched for', async ({ page }) => {
+  // The default build has no tag: stand in for the snippet's own gtag so the app's events can be read.
+  if (process.env.VERCEL_ENV !== 'production') await page.addInitScript(() => { window.dataLayer = []; window.gtag = function () { window.dataLayer.push(arguments); }; });
   await page.route('**/api/v2/books/search', route => route.fulfill({ json: { kind: 'candidates', candidates: [] } }));
   await page.goto('/');
   const input = page.getByRole('searchbox', { name: 'Search for a book' });
   await input.fill('secret search words');
   await input.press('Enter');
   const sent = () => page.evaluate(() => window.dataLayer.map(item => Array.from(item)));
-  await expect.poll(async () => (await sent()).filter(item => item[1] === 'book_search')).toEqual([['event', 'book_search', { outcome: 'none', result_band: '0', method: 'typed' }]]);
+  await expect.poll(async () => (await sent()).filter(item => item[1] === 'book_search')).toEqual([['event', 'book_search', { outcome: 'none', result_band: '0', method: 'typed', ui_language: 'en' }]]);
   expect(JSON.stringify(await sent())).not.toContain('secret');
 });
 

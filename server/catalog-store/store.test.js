@@ -279,7 +279,7 @@ test('the policy file is reviewed data: opt-outs need a reason and a date', () =
   for (const read of ['polaris:denver-co', 'polaris:fairfax-county-va', 'polaris:riverside-ca']) assert.ok(!optedOut.includes(read), read);
   assert.ok(optedOut.includes('tlc:brevard'));
   for (const read of ['tlc:lapl', 'tlc:fcpl', 'tlc:loudoun', 'tlc:volusia', 'tlc:lexington-ky', 'tlc:mcls-rochester']) assert.ok(!optedOut.includes(read), read);
-  assert.deepEqual(createCatalogPolicy().noStorePlatforms(), ['aspen', 'bc', 'evergreen', 'tlc']);
+  assert.deepEqual(createCatalogPolicy().noStorePlatforms(), ['aspen', 'bc', 'evergreen', 'libsys', 'tlc']);
   assert.equal(optedOut.some(id => id.startsWith('evergreen:')), false);
   assert.equal(optedOut.some(id => id.startsWith('apollo:')), false);
 });
@@ -313,7 +313,7 @@ test('a catalog system can forbid storing availability: every library of it, wit
   const libraries = getAllLibraries();
   assert.ok(libraries.length > 1000);
   for (const entry of libraries) assert.equal(platformOfLibrary(entry.id), entry.platform, entry.id);
-  assert.ok(libraries.filter(entry => ['aspen', 'bc', 'evergreen', 'tlc'].includes(entry.platform)).every(entry => !storesAvailability(entry.id)));
+  assert.ok(libraries.filter(entry => ['aspen', 'bc', 'evergreen', 'libsys', 'tlc'].includes(entry.platform)).every(entry => !storesAvailability(entry.id)));
   // Koha in the United States is live-only library by library (its terms unread), and Polaris but for the three
   // whose terms were read (Denver, Fairfax, Riverside); every other library may store.
   const usKoha = entry => entry.platform === 'koha' && entry.country === 'US';
@@ -321,7 +321,7 @@ test('a catalog system can forbid storing availability: every library of it, wit
   const read = ['polaris:denver-co', 'polaris:fairfax-county-va', 'polaris:riverside-ca'];
   const polaris = libraries.filter(entry => entry.platform === 'polaris');
   assert.ok(polaris.length > 300 && polaris.every(entry => storesAvailability(entry.id) === read.includes(entry.id)));
-  assert.ok(libraries.filter(entry => !['aspen', 'bc', 'evergreen', 'tlc', 'polaris'].includes(entry.platform) && !usKoha(entry)).every(entry => storesAvailability(entry.id)));
+  assert.ok(libraries.filter(entry => !['aspen', 'bc', 'evergreen', 'libsys', 'tlc', 'polaris'].includes(entry.platform) && !usKoha(entry)).every(entry => storesAvailability(entry.id)));
   // Aspen Discovery: live-only while its terms are unread.
   assert.equal(file.platforms.aspen.storeAnswers, false);
   assert.match(file.platforms.aspen.reason, /live-only/);
@@ -352,7 +352,7 @@ test('the daily job deletes every stored answer of a no-store catalog system, by
   assert.equal(result.purgedAnswers, 3);
   const purge = ran.find(([text]) => /split_part\(library_id, ':', 1\) = ANY/.test(text));
   assert.ok(purge && purge[0].startsWith('DELETE FROM holdings_answers'));
-  assert.deepEqual(purge[1], [['aspen', 'bc', 'evergreen', 'tlc']]);
+  assert.deepEqual(purge[1], [['aspen', 'bc', 'evergreen', 'libsys', 'tlc']]);
   // The libraries opted out on their own (TLC libraries whose terms are unread) are purged by ID.
   const own = ran.find(([text]) => /WHERE library_id = ANY/.test(text));
   assert.ok(own && own[0].startsWith('DELETE FROM holdings_answers'));

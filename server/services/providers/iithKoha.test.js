@@ -56,10 +56,10 @@ test('refusals and redirects stop without retrying or following another origin',
   }
 });
 
-test('empty search checks the equivalent ISBN10 then reports unknown instead of falsely absent', async () => {
+test('empty search checks the equivalent ISBN10 then reports recognized not_found', async () => {
   const queries=[];global.fetch=async(url,options)=>{queries.push(JSON.parse(options.body).query);return json(url,{books:[],total:0,autoApplied:false,originalQuery:null})};
   const result=await checkPublicAvailability(library,isbn);
-  assert.deepEqual(queries,[isbn,'0521663504']); assert.equal(result.outcome,'unknown');assert.equal(result.recognizedExact,false);
+  assert.deepEqual(queries,[isbn,'0521663504']); assert.equal(result.outcome,'not_found');assert.equal(result.recognizedExact,true);
 });
 
 test('configuration pins the reviewed API origin and catalog handoff avoids the obsolete CGI path', async () => {

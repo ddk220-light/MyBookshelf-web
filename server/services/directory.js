@@ -144,11 +144,44 @@ export function createUsListing({ results = frontPageResultList.results || [], h
  * 'not-listed' (the last four resolve by ID only); 'outside-us' for any
  * other library. */
 export const usListing = createUsListing();
-/** The US listings that are offered when finding a library. */
+/** The US listings that are offered for live book checks (linked). */
 export const US_OFFERED = Object.freeze(['legacy', 'verified', 'connected']);
-const offered = entry => entry.country === 'IN' ? indiaListed.has(entry.id)
-  : entry.country === 'US' ? US_OFFERED.includes(usListing(entry)) : true;
+const offered = entry => Boolean(entry) && (entry.country === 'IN' ? indiaListed.has(entry.id)
+  : entry.country === 'US' ? US_OFFERED.includes(usListing(entry)) : true);
 const listed = entries.filter(offered);
+
+// Comprehensive Library Finder (owner decision, 18 December 2026): surface
+// every real library currently in the directory so readers can find libraries
+// near them even when live book availability checks aren't linked yet.
+// Permanently exclude duplicate/staging/dead/split US entries in `usRemoved`,
+// while allowing the 4 real flagship libraries whose only block is robots.txt
+// against automated OPAC scraping to appear as catalog-link-only destinations
+// (they never receive automated catalog checks).
+const CATALOG_LINK_ONLY_REMOVED = new Set([
+  'vega:_itw_nypl',           // New York Public Library (borrow.nypl.org)
+  'vega:_itw_dcpl',           // DC Public Library (catalog.dclibrary.org)
+  'polaris:new-orleans-la',   // New Orleans Public Library (redirects to Vega)
+  'koha:lbsnaa-gandhi-smriti', // Gandhi Smriti Library, LBSNAA
+]);
+const normKey = value => String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const listedNameRegions = new Set(listed.map(entry => `${normKey(entry.name)}|${normKey(entry.region)}`));
+const discoverable = entries.filter(entry => {
+  if (usRemoved.has(entry.id) && !CATALOG_LINK_ONLY_REMOVED.has(entry.id)) return false;
+  // Drop unlinked exact duplicates of already-linked libraries (e.g. catalog:rmrl-chennai
+  // duplicating linked discovery-community:rmrl-chennai in the same state).
+  if (!offered(entry)) {
+    const nameKey = normKey(entry.name);
+    if (nameKey.length > 10 && listedNameRegions.has(`${nameKey}|${normKey(entry.region)}`)) return false;
+  }
+  return true;
+});
+
+/** True when a library is linked for live book availability checks (in getListedLibraries). */
+export function isOfferedLibrary(entry) { return offered(entry); }
+
+/** Every real library in the directory for the comprehensive Library Finder
+ * (linked libraries + catalog-link-only libraries, excluding dead/duplicate/split entries). */
+export function getDiscoverableLibraries() { return discoverable; }
 const indiaAuditOnly = new Set(indiaAllowlist.egranthalayaAuditOnly || []);
 /** Why a library is offered when finding one: 'verified', 'egranthalaya-audit',
  * 'not-listed' (Indian, resolvable by ID only) or 'outside-india'. */

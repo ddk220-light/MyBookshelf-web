@@ -8,7 +8,7 @@ test('Vercel entrypoint serves health and the bundled directory without a disk d
   assert.equal(health.status, 200);
   assert.equal(health.body.status, 'ok');
 
-  const result = await request(app).post('/api/v2/libraries/search').send({ query: 'Chennai' });
+  const result = await request(app).post('/api/v2/libraries/discover').send({ query: 'Chennai' });
   assert.equal(result.status, 200);
   assert.ok(result.body.libraries.some((library) => library.name === 'Anna Centenary Library'));
   assert.equal(result.headers['cache-control'], 'no-store');
@@ -16,7 +16,7 @@ test('Vercel entrypoint serves health and the bundled directory without a disk d
 });
 
 test('Vercel entrypoint preserves public API validation and retired-route boundaries', async () => {
-  const invalid = await request(app).post('/api/v2/libraries/search').send({ query: '' });
+  const invalid = await request(app).post('/api/v2/libraries/resolve').send({ libraryId: '' });
   assert.equal(invalid.status, 400);
   for (const path of ['/api/auth/login', '/api/bookshelf', '/uploads/old.jpg']) {
     const response = await request(app).post(path).send({});

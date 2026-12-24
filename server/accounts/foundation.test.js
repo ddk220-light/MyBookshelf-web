@@ -25,7 +25,7 @@ test('public catalog never initializes accounts; disabled accounts fail privatel
   let calls = 0;
   const app = createApplication({ accounts: createAccountMiddleware({ env: {}, initialize: async () => { calls++; throw Error(); } }) });
   assert.equal((await request(app).get('/api/health')).status, 200);
-  const catalog = await request(app).post('/api/v2/libraries/search').send({ query: 'Chennai' });
+  const catalog = await request(app).post('/api/v2/libraries/discover').send({ query: 'Chennai' });
   assert.equal(catalog.status, 200); assert.equal(catalog.headers['set-cookie'], undefined);
   const response = await request(app).get('/api/account/session');
   assert.equal(response.status, 503); assert.equal(response.headers['cache-control'], 'private, no-store');

@@ -39,6 +39,9 @@ test('only skips documentation-only commits since the last successful web deploy
   assert.equal(run(laterDocs, api), 1);
   const directoryReview = commit('data/library-presentation-reviews.json', '{"version":1}');
   assert.equal(run(api, directoryReview), 1, 'runtime directory corrections require a deployment');
+  mkdirSync(join(directory, 'docs/guides'));
+  const guide = commit('docs/guides/a-library.md', 'a reader guide');
+  assert.equal(run(directoryReview, guide), 1, 'reader guides are published pages and require a deployment');
   assert.equal(run('', api), 1, 'first deployments always build');
   assert.equal(run('a'.repeat(40), api), 1, 'unavailable shallow history builds safely');
 });

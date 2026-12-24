@@ -2,6 +2,7 @@ import { browserStorage } from '../browserStorage';
 import { emptyState, readAnonymousWebStateWithStatus, writeAnonymousWebState, type AnonymousWebState, type AnonymousWebStateRead } from '../localState';
 import { isOnShelf } from '../oneShelfState';
 import { READER_PREFERENCES_KEY } from '../readerState';
+import { clearReviewStorage } from '../reviews/reviewStorage';
 import { withGuestStorageLock } from './guestLock';
 import type { ReadingSnapshot } from './AccountRepository';
 
@@ -250,6 +251,7 @@ export async function clearDeviceCopy(): Promise<void> {
   const storage = browserStorage();
   forgetMerged();
   clearSignInMark();
+  clearReviewStorage(storage);
   try {
     const preferences = JSON.parse(storage?.getItem(READER_PREFERENCES_KEY) || 'null') as Record<string, unknown> | null;
     if (preferences && typeof preferences === 'object' && 'selectedLibrary' in preferences) {

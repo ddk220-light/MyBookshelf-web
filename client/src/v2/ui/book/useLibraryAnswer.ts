@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useSyncExternalStore } from 'react';
+import { currentMessages } from '../../i18n';
 import { publicApi, webLink, type HoldingsCheck } from '../../api';
 import { useLibrary } from '../../context';
 import { holdingsKey, useHoldingsStore, type HoldingsStore } from '../../holdings';
@@ -22,7 +23,9 @@ export type LibraryCardModel =
       /** A found answer's matching rows from the library's catalog. */
       matches?: HoldingsCheck['matches'];
       /** The library's catalog may take longer than half a minute to answer. */
-      slowCatalog?: boolean };
+      slowCatalog?: boolean;
+      /** Under "not found": the reader may ask for a book alert by email (the server said so). */
+      alert?: true };
 
 /**
  * True unless the library says its check answers within 30 s. The directory
@@ -130,7 +133,7 @@ export function useLibraryAnswer(bookKey: string | null | undefined, loaded = tr
   const name = ready ? library!.name : cached?.id === libraryId ? cached.name : '';
   const homeUrl = ready ? webLink(library!.catalogUrl) : undefined;
   if (!ready) {
-    if (libraryError && !loadingLibrary) return { kind: 'library', answer: 'unknown', name: name || 'Your library', retry: retryLibrary };
+    if (libraryError && !loadingLibrary) return { kind: 'library', answer: 'unknown', name: name || currentMessages().answer.yourLibrary, retry: retryLibrary };
     return { kind: 'library', answer: 'checking', name, slowCatalog: true };
   }
   const current = open.get(key)?.reply || null;
@@ -153,5 +156,6 @@ export function useLibraryAnswer(bookKey: string | null | undefined, loaded = tr
   const lasting = current.reason === 'blocked' || current.reason === 'unsupported' || current.reason === 'unrecognized' || current.reason === 'configuration';
   return { kind: 'library', answer: current.answer, name, place, ...link, ...(current.reason ? { reason: current.reason } : {}),
     ...matches,
+    ...(current.answer === 'not_found' && current.alert ? { alert: true as const } : {}),
     ...(current.answer === 'unknown' && !lasting ? { retry } : {}) };
 }

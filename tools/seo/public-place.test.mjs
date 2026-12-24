@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { tidyAddress, looksLikeStreet, publicPlace, createPlaceIndex, placeCase, pinsIn } from './public-place.mjs';
-import { displayTitle, shelfTitle, shelfDescription, bookTitle, bookDescription, libraryStructuredData, placeOf, publicLibrary, TITLE_MAX, DESCRIPTION_MAX } from './shelf-pages.mjs';
+import { displayTitle, shelfTitle, shelfDescription, indiaTitle, indiaTitles, indiaGuideTitle, indiaPageClasses, indiaName, indiaHeading, indiaLede, indiaLinkText, indiaDescription, indiaCatalogueButton, catalogueFacts, catalogueSpelling, INDIA_TITLE_OVERRIDES, bookTitle, bookDescription, libraryStructuredData, placeOf, publicLibrary, TITLE_MAX, DESCRIPTION_MAX } from './shelf-pages.mjs';
 import { fullTitle, fitDescription } from './build-pages.mjs';
 import { authorSurname, bookSlug, correctBookSlugs, slugify } from './shelves-core.mjs';
 import { canonicalRegion } from '../../server/public-v2/geography.js';
@@ -134,7 +134,7 @@ test('a corrected library name: same ID, the new name everywhere, the old page a
   assert.ok(redirect < routes.findIndex(route => route.src === '/libraries/([^/]+)'));
   if (existsSync('client/dist/libraries')) {
     assert.ok(!existsSync(`client/dist/libraries/${oldSlug}.html`));
-    if (existsSync(`client/dist/libraries/${newSlug}.html`)) assert.ok(readFileSync(`client/dist/libraries/${newSlug}.html`, 'utf8').includes(`<h1>${name}</h1>`));
+    if (existsSync(`client/dist/libraries/${newSlug}.html`)) assert.ok(readFileSync(`client/dist/libraries/${newSlug}.html`, 'utf8').includes(`<h1>Search the ${name} catalogue for a book</h1>`));
     assert.ok(!readFileSync('client/dist/sitemap.xml', 'utf8').includes(oldSlug));
   }
 });
@@ -226,8 +226,139 @@ test('built pages: one spelling per state, a Books link, tidy titles and descrip
     if (dir === 'books') assert.ok(/<title>([^<]*)<\/title>/.exec(html)[1].replace(/&#39;/g, "'").length <= 65, file);
   }
   const nliu = read('libraries/national-law-institute-university.html');
-  const library = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(nliu)[1]).find(item => item['@type'] === 'Library');
-  assert.equal(library.url, 'https://mybookshelf.cloud/libraries/national-law-institute-university');
+  const webPage = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(nliu)[1]).find(item => item['@type'] === 'WebPage');
+  assert.equal(webPage.url, 'https://mybookshelf.cloud/libraries/national-law-institute-university');
+  const library = webPage.about;
+  assert.equal(library['@type'], 'Library');
+  assert.ok(!('url' in library), 'our page is not the library’s website');
   assert.equal(library.address.addressLocality, 'Bhopal');
   assert.equal(library.address.addressCountry, 'IN');
+});
+
+const own = { host: 'own', academic: false, opac: false, union: null, catalogHost: 'example.org', ip: false };
+const opac = { ...own, academic: true, opac: true };
+const union = { ...own, host: 'union', academic: true, union: { name: 'IndCat', what: 'the national union catalogue' }, catalogHost: 'indcat.inflibnet.ac.in' };
+
+test('Indian library pages: the name gains "Library" once, keeps its town after it and never reads "the The"', () => {
+  assert.deepEqual(indiaName({ name: 'Goa University, Panaji' }), { name: 'Goa University, Panaji', base: 'Goa University Library', tail: 'Panaji', full: 'Goa University Library, Panaji', the: '' });
+  assert.equal(indiaName({ name: 'SRS Central Library' }).full, 'SRS Central Library');
+  for (const name of ['Dattopant Thengadi Pustakalay', 'Purvottar Railway Kendreeya Granthalaya', 'Central Library, Doon University']) assert.equal(indiaName({ name }).full, name);
+  // A list after a comma is part of the name, not a town.
+  assert.equal(indiaName({ name: 'Modern College of Arts, Science and Commerce' }).full, 'Modern College of Arts, Science and Commerce Library');
+  assert.equal(indiaName({ name: 'Banasthali University,Banasthali' }).full, 'Banasthali University Library, Banasthali');
+  const the = { name: 'The English & Foreign Languages University, Hyderabad', capabilities: { isbnLookup: true } };
+  assert.equal(indiaHeading(the), 'Search the English & Foreign Languages University Library, Hyderabad catalogue for a book');
+  for (const text of [indiaHeading(the), indiaLede(the, union), indiaDescription(the, union), indiaTitle(the, 'x', union), indiaLinkText(the)]) assert.ok(!/the the/i.test(text), text);
+  assert.ok(!indiaTitle(the, 'x', union).startsWith('The '));
+  assert.equal(indiaLinkText({ name: 'Goa University, Panaji' }), 'Goa University Library, Panaji catalogue');
+});
+
+test('Indian library pages: titles name the catalogue, say OPAC only for an academic library’s own or shared catalogue, and fit 60 characters', () => {
+  // The first form that fits: "<Library>, <City>: ...", then without the city, then shorter words.
+  assert.equal(indiaTitle({ name: 'H. D. Jain College Library', city: 'Ara' }, 'x', opac), 'H. D. Jain College Library, Ara: OPAC & Catalogue Search');
+  assert.equal(indiaTitle({ name: 'IIT Dwarka Library', city: 'Dwarka' }, 'x', opac), 'IIT Dwarka Library: OPAC & Catalogue Search');
+  assert.equal(indiaTitle({ name: 'Hem Chandra Dev Goswami College Library', city: 'Nitaipukhuri' }, 'x', opac), 'Hem Chandra Dev Goswami College Library: OPAC Search');
+  assert.equal(indiaTitle({ name: 'SRS Central Library', city: 'Jammu' }, 'x', own), 'SRS Central Library, Jammu: Catalogue & Book Search');
+  assert.equal(indiaTitle({ name: 'CPU Central Library Kota', city: 'Kota' }, 'x', own), 'CPU Central Library Kota: Catalogue & Book Search');
+  assert.equal(indiaTitle({ name: 'Harekrushna Mahtab State Library', city: 'Bhubaneswar' }, 'x', own), 'Harekrushna Mahtab State Library: Catalogue & Book Search');
+  // A union catalogue (IndCat, KALNET) is not the university's own OPAC.
+  assert.equal(indiaTitle({ name: 'Goa University, Panaji', district: 'North Goa' }, 'x', union), 'Goa University Library, Panaji: Catalogue & Book Search');
+  assert.equal(indiaTitle({ name: 'Kannur University', city: 'Kannur' }, 'x', union), 'Kannur University Library: Catalogue & Book Search');
+  // A very long name keeps whole words and still fits.
+  for (const name of ['Damodaram Sanjivayya National Law University (Andhra Pradesh University of Law)', 'National Institute of Pharmaceutical Education and Research (NIPER) - Ahmedabad', '1905 Govt Jawaharlal Nehru Smrati College, Shujalpur Dist- Shajapur Library, Vikram University, Ujjain, Shajapur']) {
+    for (const cls of [own, opac, union]) {
+      const title = indiaTitle({ name, city: null }, 'x', cls);
+      assert.ok(title.length <= TITLE_MAX && !/OPAC$/.test(title) && !/[,:\s-]$/.test(title), title);
+      assert.ok(name.startsWith(title.split(':')[0].replace(/ Library$/, '').slice(0, 20)), title);
+    }
+  }
+  // The five hand-written titles are kept exactly.
+  assert.deepEqual(INDIA_TITLE_OVERRIDES, {
+    'anna-centenary-library': 'Anna Centenary Library, Chennai: Book Search',
+    'kalaignar-centenary-library': 'Kalaignar Centenary Library, Madurai: Catalogue Search',
+    'dattopant-thengadi-pustakalay': 'Dattopant Thengadi Pustakalay (Library), Rajkot: Book Search',
+    'shree-chhatrapati-shivaji-maharajjee-pustakalay': 'Chhatrapati Shivaji Maharajjee Pustakalay (Library), Surat',
+    'indian-institute-of-technology-mandi': 'IIT Mandi Library: Check If a Book Is There',
+  });
+  assert.equal(indiaTitle({ name: 'Indian Institute of Technology, Mandi' }, 'indian-institute-of-technology-mandi', union), 'IIT Mandi Library: Check If a Book Is There');
+  assert.equal(indiaGuideTitle({ name: 'Anna Centenary Library', city: 'Chennai' }, 'anna-centenary-library'), 'Anna Centenary Library, Chennai: Book Search');
+  // Two libraries with one name keep their towns apart, and no title is used twice.
+  const rows = [['a', 'Thrissur'], ['b', 'Devprayag'], ['c', null]].map(([slug, city]) => ({ path: '/libraries/' + slug, library: { name: 'Central Sanskrit University', city, catalogUrl: 'https://eg4.nic.in/x' } }));
+  const titles = [...indiaTitles(rows, indiaPageClasses(rows)).values()];
+  assert.equal(new Set(titles).size, 3, titles.join(' | '));
+  const same = ['a', 'b'].map(slug => ({ path: '/libraries/' + slug, library: { name: 'City Central Library', city: slug === 'a' ? 'Jammu' : 'Srinagar', catalogUrl: 'https://example.org/' + slug } }));
+  const apart = [...indiaTitles(same, indiaPageClasses(same), ['City Central Library, Jammu: Catalogue & Book Search']).values()];
+  assert.equal(new Set(apart).size, 2, apart.join(' | '));
+  assert.ok(!apart.includes('City Central Library, Jammu: Catalogue & Book Search'), 'a title another page has is never taken');
+});
+
+test('Indian library pages: page classes: union for IndCat and KALNET, shared for one address on several pages, OPAC never on a union page', () => {
+  const rows = [
+    { path: '/a', library: { name: 'Goa University, Panaji', catalogUrl: 'https://indcat.inflibnet.ac.in/search/checkuniv?x=1' } },
+    { path: '/b', library: { name: 'Kannur University', catalogUrl: 'https://kalnet.kshec.kerala.gov.in/' } },
+    { path: '/c', library: { name: 'District Library Leh', catalogUrl: 'https://eg4.nic.in/OPAC/Default.aspx?CL_NAME=JK' } },
+    { path: '/d', library: { name: 'IIT Dwarka Library', catalogUrl: 'https://eg4.nic.in/OPAC/Default.aspx?CL_NAME=JK' } },
+    { path: '/e', library: { name: 'Mizoram University, Aizwal', catalogUrl: 'http://14.139.209.219/webopac/' } },
+    { path: '/f', library: { name: 'Narmad Central Library', catalogUrl: 'https://example.org/opac' } },
+  ];
+  const classes = indiaPageClasses(rows);
+  assert.deepEqual(rows.map(row => classes.get(row.path).host), ['union', 'union', 'shared', 'shared', 'own', 'own']);
+  assert.deepEqual(rows.map(row => classes.get(row.path).opac), [false, false, false, true, true, false]);
+  assert.equal(classes.get('/e').ip, true);
+  assert.equal(classes.get('/b').union.name, 'KALNET');
+});
+
+test('Indian library pages: one description for shelf and tap pages, within 155 characters, with no count of books', () => {
+  const isbn = { capabilities: { isbnLookup: true } };
+  assert.equal(indiaDescription({ name: 'District Library Leh', district: 'Leh', ...isbn }, own), 'Check if District Library Leh has your book. Free search of its online catalogue by title, author or ISBN. Independent, not run by the library.');
+  assert.equal(indiaDescription({ name: 'IIT Dwarka Library', city: 'Dwarka', ...isbn }, opac), 'Check if IIT Dwarka Library has your book. Free search of its online catalogue (OPAC) by title, author or ISBN. Independent, not run by the library.');
+  assert.equal(indiaDescription({ name: 'IIT Goa Library', ...isbn }, union), 'Check if IIT Goa Library has your book. Free search of IndCat, the union catalogue that lists its books, by title, author or ISBN. Not run by the library.');
+  assert.equal(indiaDescription({ name: 'CEPT University', ...isbn }, union), 'Check if CEPT University Library has your book. Free search of IndCat, the union catalogue that lists its books. Not run by the library.');
+  assert.equal(indiaDescription({ name: 'Goa University, Panaji', district: 'North Goa', ...isbn }, union), 'Check if Goa University Library, Panaji has your book. Free search of IndCat, the union catalogue that lists its books. Not run by the library.');
+  // Two institutes with one name keep their towns: the town is never dropped from the name.
+  assert.equal(indiaDescription({ name: 'Indian Institute of Technology, Mandi', district: 'Mandi', ...isbn }, union), 'Check if Indian Institute of Technology Library, Mandi has your book. Free search of the IndCat union catalogue. Not run by the library.');
+  assert.equal(indiaHeading({ name: 'Indian Institute of Technology, Mandi' }), 'Search the Indian Institute of Technology Library, Mandi catalogue for a book');
+  for (const name of ['National Institute of Pharmaceutical Education and Research (NIPER) - Ahmedabad', 'Goa University, Panaji', '1905 Govt Jawaharlal Nehru Smrati College, Shujalpur Dist- Shajapur Library, Vikram University, Ujjain, Shajapur', 'The Maharaja Sayajirao University of Baroda, Vadodara']) {
+    for (const cls of [own, opac, union]) {
+      const d = indiaDescription({ name, district: 'Gandhinagar', region: 'Gujarat', ...isbn }, cls);
+      assert.ok(d.length <= DESCRIPTION_MAX && d.endsWith('.'), d);
+      assert.ok(!/\d+ books|books found/.test(d) && !/the the/i.test(d), d);
+      assert.ok(/not run by the library/i.test(d), d);
+      assert.equal(/OPAC/.test(d), cls === opac && /OPAC/.test(d), d);
+    }
+  }
+});
+
+test('Indian library pages: the "How to search" block links the catalogue as text and never calls a union catalogue the library’s OPAC', () => {
+  const escape = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const goa = { name: 'Goa University, Panaji', catalogUrl: 'https://indcat.inflibnet.ac.in/search/checkuniv?x=1', capabilities: { isbnLookup: true } };
+  const block = catalogueFacts(goa, union, { escape, checkedOn: '2026-11-20' });
+  assert.ok(block.includes('<h2 id="catalogue-facts-heading">How to search the Goa University Library, Panaji catalogue</h2>'));
+  assert.ok(block.includes('Its books are listed in IndCat, the national union catalogue, at <a href="https://indcat.inflibnet.ac.in/search/checkuniv?x=1">indcat.inflibnet.ac.in ↗</a>.'));
+  assert.ok(block.includes('Books MyBookshelf found in this catalogue, last checked 20 November 2026, are below.'));
+  assert.ok(block.includes('Borrowing follows the library’s own rules; ask the library before you visit.'));
+  assert.ok(!block.includes('OPAC') && !indiaLede(goa, union).includes('OPAC') && !indiaCatalogueButton(union).includes('OPAC'));
+  const shared = catalogueFacts({ name: 'IIT Dwarka Library', catalogUrl: 'https://eg4.nic.in/OPAC/Default.aspx?CL_NAME=D' }, { ...opac, host: 'shared', catalogHost: 'eg4.nic.in' }, { escape });
+  assert.ok(shared.includes('How to search the IIT Dwarka Library catalogue (OPAC)</h2>'));
+  assert.ok(shared.includes('It is part of a shared e-Granthalaya catalogue at <a href="https://eg4.nic.in/OPAC/Default.aspx?CL_NAME=D">eg4.nic.in ↗</a>; pick this library there.'));
+  assert.ok(!shared.includes('last checked'), 'a tap page has no shelf and no date');
+  // A catalogue at a bare IP address over HTTP: plain link words and the HTTP note.
+  const ip = catalogueFacts({ name: 'Mizoram University, Aizwal', catalogUrl: 'http://14.139.209.219/webopac/' }, { ...opac, catalogHost: '14.139.209.219', ip: true }, { escape });
+  assert.ok(ip.includes('<a href="http://14.139.209.219/webopac/">the library’s catalogue ↗</a>. This link uses HTTP, which is not encrypted.'));
+  assert.ok(!ip.includes('>14.139.209.219'));
+  assert.equal(indiaCatalogueButton(opac), 'Library’s own OPAC ↗');
+  assert.equal(indiaCatalogueButton(own), 'Library’s own catalogue ↗');
+  // "catalog" becomes "catalogue" in words only: never in a tag or a host name.
+  assert.equal(catalogueSpelling('<a href="/catalog?x=catalog">Catalog link</a> to catalogs at catalog.example.org'), '<a href="/catalog?x=catalog">Catalogue link</a> to catalogues at catalog.example.org');
+  assert.equal(catalogueSpelling('the catalogue'), 'the catalogue');
+});
+
+test('every India title override names a published page, and no override is longer than the name allows', () => {
+  const shelves = JSON.parse(readFileSync('shared/seo-shelves.json', 'utf8'));
+  const guides = JSON.parse(readFileSync('shared/seo-libraries.json', 'utf8'));
+  const slugs = new Set([...Object.values(shelves.libraries).map(l => l.slug), ...guides.map(g => g.slug)]);
+  for (const [slug, title] of Object.entries(INDIA_TITLE_OVERRIDES)) {
+    assert.ok(slugs.has(slug), 'override for a page that is not published: ' + slug);
+    assert.ok(title.length <= TITLE_MAX, title);
+  }
 });

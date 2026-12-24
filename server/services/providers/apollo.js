@@ -1,4 +1,4 @@
-import { cachedTask, catalogOperation, request, DEFAULT_TIMEOUT_MS } from './http.js';
+import { cachedTask, operationDeadline, request } from './http.js';
 import { publicCatalogOrigin } from './publicCatalogOrigin.js';
 import { attrs } from './catalogHtml.js';
 import { storesAvailability } from '../../catalog-store/policy.js';
@@ -151,6 +151,7 @@ export function parseApolloResults(xml, site) {
   const seen = new Set();
   const rows = [];
   let readable = 0;
+  let hasHoldingsMarkup = false;
   for (const [, opening, inner] of records) {
     const record = attrs(opening);
     const id = String(record.b || '');
@@ -158,10 +159,9 @@ export function parseApolloResults(xml, site) {
     if (!RECORD.test(id) || !title) continue;
     readable += 1;
     // This library's own holdings list says it owns the record, or the record is its outside provider's.
-    const own = [...inner.matchAll(/<ol\b([^>]*)>/g)].some(match => {
-      const list = attrs(match[1]);
-      return list.o === '1' && (list.id === undefined || list.id === '0');
-    });
+    const lists = [...inner.matchAll(/<ol\b([^>]*)>/g)].map(match => attrs(match[1]));
+    if (lists.some(list => list.o !== undefined)) hasHoldingsMarkup = true;
+    const own = lists.some(list => list.o === '1' && (list.id === undefined || list.id === '0'));
     const external = Boolean(clean(record.e));
     if (!own && !external) continue;
     if (seen.has(id)) continue;
@@ -178,11 +178,12 @@ export function parseApolloResults(xml, site) {
   }
   // Records listed in a shape the app cannot read are not an empty answer.
   if (!readable) throw catalogError('CATALOG_UNRECOGNIZED', 'The Apollo catalog listed records without titles');
-  // Nor are records the app cannot read as this library's: every record of
-  // research item 8's and the live answers is its own or its outside
-  // provider's, so a list with none (a holdings list in another shape) is
-  // couldn't check, never not found.
-  if (!rows.length) throw catalogError('CATALOG_UNRECOGNIZED', 'The Apollo catalog listed records the app could not read as this library\'s');
+  // Records with recognized <ol> holdings markup that belong only to non-owned
+  // ILL partners are a clean miss; unrecognized markup with no <ol> still fails.
+  if (!rows.length) {
+    if (hasHoldingsMarkup) return [];
+    throw catalogError('CATALOG_UNRECOGNIZED', 'The Apollo catalog listed records the app could not read as this library\'s');
+  }
   return rows;
 }
 
@@ -290,8 +291,10 @@ async function perform(site, searchId, version, deadlineAt) {
 const mayBeStale = error => error?.code === 'CATALOG_UNRECOGNIZED' || (error?.code === 'CATALOG_UNAVAILABLE' && Number.isInteger(error.status));
 
 async function search(site, words, deadlineAt) {
-  const current = await catalogVersion(site, deadlineAt);
-  const searchId = await setUp(site, words, deadlineAt);
+  const [current, searchId] = await Promise.all([
+    catalogVersion(site, deadlineAt),
+    setUp(site, words, deadlineAt),
+  ]);
   try {
     return await perform(site, searchId, current.version, deadlineAt);
   } catch (error) {
@@ -312,8 +315,7 @@ export async function librarySearch(library, term) {
   const site = apolloSite(library);
   const words = searchTerm(term);
   if (!words) throw catalogError('CATALOG_QUERY_UNSUPPORTED', 'Nothing to search for');
-  const operation = catalogOperation();
-  const deadlineAt = Number.isFinite(operation?.deadlineAt) ? operation.deadlineAt : Date.now() + DEFAULT_TIMEOUT_MS;
+  const deadlineAt = operationDeadline();
   return cachedTask(`apollo:rows:${library.id}:${site.origin}:${site.branch || ''}:${words}`, () => search(site, words, deadlineAt),
     { deadlineAt, shouldCache: () => storesAvailability(library.id) });
 }

@@ -123,6 +123,14 @@ export async function installPublicV2Fixture(target, options = {}) {
       if (body.bookKey === CANDIDATE_BOOK.bookKey) return json(route, 200, { book: CANDIDATE_BOOK });
       return json(route, 404, { error: { code: 'BOOK_NOT_FOUND', message: 'No public book details were found.' } });
     }
+    // The background check of search results (NDJSON): by default the library's
+    // catalog was searched and none of these books matched, so nothing is
+    // marked and the results say "not found for this search". Specs about
+    // marks, failures and "couldn't check" register their own route.
+    if (endpoint === '/holdings/search') {
+      const keys = (body.books || []).map(item => item.bookKey);
+      return route.fulfill({ status: 200, headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' }, body: JSON.stringify({ type: 'done', unchecked: keys, notFound: [], couldntCheck: [] }) + '\n' });
+    }
     if (endpoint === '/availability') {
       if (options.availabilityFailure) return json(route, 503, { error: { code: 'CATALOG_TIMEOUT', message: 'The public catalog is temporarily unavailable.' } });
       return json(route, 200, body.libraryId === UNLINKED_LIBRARY.id ? AVAILABILITY.unsupported : availability);

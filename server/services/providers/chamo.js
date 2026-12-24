@@ -1,4 +1,4 @@
-import { cachedTask, getText, DEFAULT_TIMEOUT_MS } from './http.js';
+import { cachedTask, getText, operationDeadline } from './http.js';
 import { isbnMatches, normalizeAvailability, notFound, unknown } from './contract.js';
 import { validateAndNormalize } from '../isbn.js';
 
@@ -81,7 +81,7 @@ export function parseChamoRecord(html, isbn) {
 export async function checkAvailability(library, isbn) {
   const base = library.baseUrl.replace(/\/$/, '');
   // IITM's record page is consistently much slower than its search page.
-  const deadlineAt = Date.now() + Math.max(DEFAULT_TIMEOUT_MS, CHAMO_TIMEOUT_MS);
+  const deadlineAt = operationDeadline(CHAMO_TIMEOUT_MS);
   const key = `availability:chamo:${library.slug || base}:${isbn}`;
   try {
     return await cachedTask(key, async () => {
@@ -292,6 +292,10 @@ function publicSearchResult(html, searchUrl) {
   const links = [...markup.matchAll(/<a\b([^>]*)>/gi)].map((match) => attributes(match[1]).href)
     .filter((href) => href && /(?:lib\/item\?id=|\/record\/|opac-detail|\/detail\/)/i.test(href));
   const urls = [...new Set(links.map((href) => publicRecordUrl(href, searchUrl).toString()))];
+  if (urls.length === 0 && !hasPagination(markup)
+      && /(?:did not find any results|no results (?:were )?found|0 results? found)/i.test(decodeHtml(markup))) {
+    return { empty: true };
+  }
   if (urls.length !== 1 || hasPagination(markup)) throw providerError('CATALOG_UNRECOGNIZED', 'Chamo search did not prove one complete record result');
   let expectedCopies;
   const summaries = [...markup.matchAll(/<span\b([^>]*)>([\s\S]*?)<\/span\s*>/gi)]
@@ -303,7 +307,7 @@ function publicSearchResult(html, searchUrl) {
       expectedCopies = Number(counts[2]);
     }
   }
-  return { recordUrl: urls[0], expectedCopies };
+  return { empty: false, recordUrl: urls[0], expectedCopies };
 }
 
 async function publicPage(url, deadlineAt) {
@@ -328,10 +332,12 @@ export async function checkPublicAvailability(library, value) {
   const searchUrl = new URL('/search/query', base);
   for (const [name, content] of Object.entries({ term_1: isbn, field_1: 'isbn', match_1: 'MUST', theme: 'iitm' })) searchUrl.searchParams.set(name, content);
   // One shared public deadline; at most one search and one record request.
-  const deadlineAt = Date.now() + DEFAULT_TIMEOUT_MS;
+  const deadlineAt = operationDeadline(CHAMO_TIMEOUT_MS);
   return cachedTask(`availability:chamo:public:${base.origin}:${isbn}`, async () => {
     const search = await publicPage(searchUrl, deadlineAt);
-    const { recordUrl, expectedCopies } = publicSearchResult(search, searchUrl);
+    const found = publicSearchResult(search, searchUrl);
+    if (found.empty) return { outcome: 'not_found', matchKind: 'none', recognizedExact: true };
+    const { recordUrl, expectedCopies } = found;
     const record = await publicPage(new URL(recordUrl), deadlineAt);
     const result = parseChamoPublicRecord(record, isbn, { expectedCopies });
     if (!result) throw providerError('CATALOG_UNRECOGNIZED', 'Chamo did not prove this ISBN and its public copy table');

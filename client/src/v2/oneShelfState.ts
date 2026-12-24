@@ -21,9 +21,22 @@ export type OneShelfState = {
   version: 1;
   /** "Not now" on the account invite hides it for good. */
   accountInviteDismissed?: true;
+  /** How many times "Not now" was pressed on the book-alert card (hidden after two). Never the address. */
+  alertNotNow?: number;
   /** When the one-time browser migration finished (ISO time). */
   migratedAt?: string;
+  /** The home-screen nudge is over for good: "Not now" (or the browser's prompt declined), or added / shown how. */
+  homeScreenNudge?: HomeScreenNudgeEnd;
+  /** How many library answers this browser has shown (book pages), counted up to MAX_ANSWERS_COUNTED. */
+  answersSeen?: number;
+  /** The first day (local date, YYYY-MM-DD) the shelf was opened since the nudge existed: "back on a later day". */
+  firstVisitDay?: string;
 };
+export type HomeScreenNudgeEnd = 'dismissed' | 'added';
+/** Counting stops here: the nudge only needs to know "2 or more". */
+export const MAX_ANSWERS_COUNTED = 99;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const validAnswers = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= MAX_ANSWERS_COUNTED;
 
 type StoredRecord = { known: OneShelfState; unknown: Record<string, unknown> };
 
@@ -35,12 +48,16 @@ function readRecord(storage: StorageLike | null): StoredRecord {
     if (!raw || raw.length > MAX_RECORD_LENGTH) return empty;
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.version !== 1) return empty;
-    const { version: _version, accountInviteDismissed, migratedAt, ...unknown } = parsed;
+    const { version: _version, accountInviteDismissed, alertNotNow, migratedAt, homeScreenNudge, answersSeen, firstVisitDay, ...unknown } = parsed;
     return {
       known: {
         version: 1,
         ...(accountInviteDismissed === true ? { accountInviteDismissed: true as const } : {}),
+        ...(typeof alertNotNow === 'number' && Number.isInteger(alertNotNow) && alertNotNow > 0 ? { alertNotNow: Math.min(alertNotNow, ALERT_NOT_NOW_LIMIT) } : {}),
         ...(typeof migratedAt === 'string' && Number.isFinite(Date.parse(migratedAt)) ? { migratedAt } : {}),
+        ...(homeScreenNudge === 'dismissed' || homeScreenNudge === 'added' ? { homeScreenNudge } : {}),
+        ...(validAnswers(answersSeen) ? { answersSeen } : {}),
+        ...(typeof firstVisitDay === 'string' && DAY.test(firstVisitDay) ? { firstVisitDay } : {}),
       },
       unknown,
     };
@@ -63,6 +80,10 @@ export function writeOneShelfState(patch: Partial<Omit<OneShelfState, 'version'>
   const current = readRecord(storage);
   const next = { ...current.unknown, ...current.known, ...patch, version: 1 };
   if (next.accountInviteDismissed !== true) delete next.accountInviteDismissed;
+  if (!(typeof next.alertNotNow === 'number' && next.alertNotNow > 0)) delete next.alertNotNow;
+  if (next.homeScreenNudge !== 'dismissed' && next.homeScreenNudge !== 'added') delete next.homeScreenNudge;
+  if (!validAnswers(next.answersSeen)) delete next.answersSeen;
+  if (typeof next.firstVisitDay !== 'string' || !DAY.test(next.firstVisitDay)) delete next.firstVisitDay;
   try {
     storage.setItem(ONE_SHELF_STORAGE_KEY, JSON.stringify(next));
     return true;
@@ -73,6 +94,43 @@ export function writeOneShelfState(patch: Partial<Omit<OneShelfState, 'version'>
 
 export function dismissAccountInvite(storage: StorageLike | null = browserStorage()): boolean {
   return writeOneShelfState({ accountInviteDismissed: true }, storage);
+}
+
+/** After two "Not now" presses the book-alert card is not offered again (remember-us plan, pick 1). */
+export const ALERT_NOT_NOW_LIMIT = 2;
+
+/** Counts one "Not now" on the book-alert card. */
+export function dismissBookAlert(storage: StorageLike | null = browserStorage()): boolean {
+  const count = readOneShelfState(storage).alertNotNow || 0;
+  return writeOneShelfState({ alertNotNow: Math.min(count + 1, ALERT_NOT_NOW_LIMIT) }, storage);
+}
+
+/** Whether the book-alert card may still be offered in this browser. */
+export function bookAlertDismissed(storage: StorageLike | null = browserStorage()): boolean {
+  return (readOneShelfState(storage).alertNotNow || 0) >= ALERT_NOT_NOW_LIMIT;
+}
+
+/** Ends the home-screen nudge for good. */
+export function endHomeScreenNudge(how: HomeScreenNudgeEnd, storage: StorageLike | null = browserStorage()): boolean {
+  return writeOneShelfState({ homeScreenNudge: how }, storage);
+}
+
+/** One more library answer shown (a book page's found, not found or couldn't check). */
+export function noteAnswerSeen(storage: StorageLike | null = browserStorage()): boolean {
+  const seen = readOneShelfState(storage).answersSeen || 0;
+  return seen >= MAX_ANSWERS_COUNTED || writeOneShelfState({ answersSeen: seen + 1 }, storage);
+}
+
+/** This device's local date as YYYY-MM-DD. */
+export function localDay(now = new Date()): string {
+  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+}
+
+/** Remembers the first day the shelf was opened; true when today is a later day. */
+export function noteVisitDay(today = localDay(), storage: StorageLike | null = browserStorage()): boolean {
+  const first = readOneShelfState(storage).firstVisitDay;
+  if (!first) { writeOneShelfState({ firstVisitDay: today }, storage); return false; }
+  return today > first;
 }
 
 export type OneShelfMigrationResult = 'migrated' | 'already-migrated' | 'unavailable';

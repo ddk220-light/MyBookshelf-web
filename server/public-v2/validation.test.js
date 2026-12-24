@@ -38,3 +38,22 @@ test('public library IDs preserve documented provider-system casing', () => {
   );
   assert.throws(() => parseLibraryResolve({ libraryId: 'calil:Tokyo.Setagaya' }), PublicV2ValidationError);
 });
+
+test('book search accepts structured Advanced Search filters and preferredLibraryId', () => {
+  assert.deepEqual(
+    parseBookSearch({ author: 'Verma', subject: 'Physics', language: 'en', preferredLibraryId: 'koha:anna-centenary-library' }),
+    {
+      query: '',
+      author: 'Verma',
+      subject: 'Physics',
+      language: 'eng',
+      isbnLike: false,
+      isbn13: null,
+      preferredLibraryId: 'koha:anna-centenary-library',
+    },
+  );
+  assert.equal(parseBookSearch({ isbn: '9788173711466' }).isbn13, '9788173711466');
+  assert.throws(() => parseBookSearch({ query: '   ' }), PublicV2ValidationError);
+  assert.throws(() => parseBookSearch({ language: 'klingon' }), PublicV2ValidationError);
+  assert.throws(() => parseBookSearch({ author: 'Verma', preferredLibraryId: 'bad id' }), PublicV2ValidationError);
+});

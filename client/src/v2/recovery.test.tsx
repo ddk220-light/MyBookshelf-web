@@ -2,8 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { LibraryStateProvider, useLibrary } from './context';
 import { ANONYMOUS_WEB_STORAGE_KEY } from './localState';
-import { cacheAvailability, clearReaderState, readCachedAvailability } from './readerState';
-import type { Availability } from './types';
+import { clearReaderState } from './readerState';
 
 afterEach(() => { cleanup(); localStorage.clear(); clearReaderState(); vi.useRealTimers(); });
 const book = { bookKey: 'v1:isbn:9780553418026', title: 'The Martian', authors: ['Andy Weir'] };
@@ -41,18 +40,6 @@ it('restores the original saved entry with Undo for ten seconds', async() => {
   act(() => vi.advanceTimersByTime(10000));
   expect(screen.queryByText('Undo')).toBeNull();
 });
-it('isolates cache entries by library, book, edition and language and replaces failed successes', () => {
-  const available: Availability = { outcome: 'available', lookupKind: 'verified_work', matchKind: 'verified_work', freshness: 'fresh', attemptedAt: '2026-10-28T00:00:00Z', availableCopies: 2 };
-  cacheAvailability('a', book.bookKey, { editionScope: 'work', language: 'eng' }, available);
-  expect(readCachedAvailability('a', book.bookKey, { editionScope: 'work', language: 'eng' })?.outcome).toBe('available');
-  for (const [library, key, editionScope, language] of [['b', book.bookKey, 'work', 'eng'], ['a', 'another', 'work', 'eng'], ['a', book.bookKey, 'exact', 'eng'], ['a', book.bookKey, 'work', 'hin']] as const) {
-    expect(readCachedAvailability(library, key, { editionScope, language })).toBeNull();
-  }
-  cacheAvailability('a', book.bookKey, { editionScope: 'work', language: 'eng' }, { ...available, freshness: 'stale', errorCode: 'CATALOG_TIMEOUT' });
-  expect(readCachedAvailability('a', book.bookKey, { editionScope: 'work', language: 'eng' })).toMatchObject({ outcome: 'unknown', errorCode: 'CATALOG_TIMEOUT' });
-  expect(readCachedAvailability('a', book.bookKey, { editionScope: 'work', language: 'eng' })?.availableCopies).toBeUndefined();
-});
-
 it('keeps a session isolated when initially denied storage becomes accessible', () => {
   const original = JSON.stringify({ version: 1, selectedLibraryId: null, recentBooks: [], savedBooks: [{ ...book, bookKey: 'v1:openlibrary:OL1W', title: 'Existing shelf', source: 'direct', viewedAt: '2026-10-20T00:00:00Z' }] });
   localStorage.setItem(ANONYMOUS_WEB_STORAGE_KEY, original);

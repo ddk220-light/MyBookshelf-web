@@ -543,3 +543,33 @@ test('anthologies and textbooks: more than three authors, or a title naming a co
     'The Book Thief', 'Wings of Fire', 'Classic Stories', 'The Text', 'Class of 1999', 'The Reader’s Edition',
   ]) assert.equal(collectionOrTextbook(title, one), false, title);
 });
+
+test('GET /suggestions/library validates libraryId strictly, caches CDN headers, and returns verified library books', async () => {
+  const sampleBooks = [{ bookKey: 'v1:openlibrary:OL17930368W', workId: 'OL17930368W', title: 'Atomic Habits', authors: ['James Clear'], coverUrl: cover(12539702) }];
+  const memory = createCatalogStore({ config: readCatalogStoreConfig({}), db: null });
+  const store = {
+    ...memory,
+    popularHoldings: {
+      async listLibrarySuggestions(libraryId) {
+        return libraryId === LIBRARY ? sampleBooks : [];
+      },
+    },
+  };
+  const app = makeTestApp(express => express.use('/api/v2', createPublicV2Router({ directory, catalogStore: store, rateLimit: { limit: 1000 } })));
+
+  for (const bad of ['', '?libraryId=', '?libraryId=bad id', '?libraryId=koha:test-library&extra=1']) {
+    const res = await request(app).get('/api/v2/suggestions/library' + bad);
+    assert.equal(res.status, 400, bad);
+    assert.equal(res.headers['cache-control'], 'no-store');
+  }
+
+  const hit = await request(app).get('/api/v2/suggestions/library').query({ libraryId: LIBRARY });
+  assert.equal(hit.status, 200);
+  assert.deepEqual(hit.body.books.map(b => b.title), ['Atomic Habits']);
+  assert.match(hit.headers['vercel-cdn-cache-control'], /max-age=3600/);
+
+  const empty = await request(app).get('/api/v2/suggestions/library').query({ libraryId: 'koha:empty-library' });
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.body.books, []);
+  assert.equal(empty.headers['cache-control'], 'no-store');
+});

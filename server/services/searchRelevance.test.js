@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rankSearchResults, scopedSearchQuery, prefixSearchQuery, searchWords, authorIntent, popularityScore } from './searchRelevance.js';
+import { rankSearchResults, scopedSearchQuery, prefixSearchQuery, focusedFallbackQuery, searchWords, authorIntent, popularityScore } from './searchRelevance.js';
 
 const book = (title, author, id = title) => ({ title, authors: [author], workId: id });
 const find = (books, title, spelling = false) => rankSearchResults(books, { title, max: 10 }, spelling);
@@ -217,4 +217,76 @@ test('an exact plain-Latin title is shown instead of a marked transliteration wi
   assert.equal(find([godana], 'godan', true)[0].title, 'Godan');
   assert.equal(find([godana], 'godāna')[0].title, 'Godāna');
   assert.equal(find([godana], 'गोदान')[0].title, 'गोदान');
+});
+
+test('initialed authors match whether typed spaced or fused (Hc verma, AC Kapur, RK Narayan)', () => {
+  const verma = book('Concepts of Physics', 'H. C. Verma', 'verma');
+  const fused = book('Concepts of Physics Vol 2', 'HC Verma', 'verma2');
+  const kapur = book('Principles of Political Science', 'A. C. Kapur', 'kapur');
+  const narayan = book('Malgudi Days', 'R. K. Narayan', 'narayan');
+  assert.deepEqual(find([verma], 'Hc verma'), [verma]);
+  assert.deepEqual(find([verma], 'H. C. Verma'), [verma]);
+  assert.deepEqual(find([fused], 'H. C. Verma'), [fused]);
+  assert.deepEqual(find([verma], 'H Verma'), [verma]);
+  assert.deepEqual(find([kapur], 'AC Kapur'), [kapur]);
+  assert.deepEqual(find([narayan], 'RK Narayan'), [narayan]);
+  // Focused fallback expands fused 2-letter initials so Open Library finds "H. C. Verma" & "A. C. Kapur".
+  assert.match(focusedFallbackQuery({ title: 'Hc verma' }), /author:"h c"/);
+  assert.match(focusedFallbackQuery({ title: 'AC Kapur' }), /author:"a c"/);
+  // Focused fallback joins multi-word fuzzy clauses with AND so one common word cannot drown out rare titles.
+  const fuzzy = focusedFallbackQuery({ title: 'brajbhasha shikshapatri' });
+  assert.match(fuzzy, /brajbhasha~2[\s\S]*\)\s+AND\s+\([\s\S]*shikshapatri~2/);
+  // Compound-word spelling matches split two-word titles ("Braj Bhasha Shikshapatri").
+  const braj = book('Braj Bhasha Shikshapatri', 'Swaminarayan', 'braj');
+  assert.equal(find([braj], 'brajbhasha shikshapatri', true)[0]?.workId, 'braj');
+});
+
+test('authorless stubs, chapter solutions, and obscure foreign aliases are demoted below real books', async () => {
+  const { rankSearchResultsDetailed } = await import('./searchRelevance.js');
+
+  // Authorless stub ("rd sharma (?)") never beats authored R. D. Sharma books.
+  const stub = { title: 'Mathematics', authors: ['?'], searchAuthors: ['rd sharma'], workId: 'stub', editionCount: 20 };
+  const real = { title: 'Mathematics for Class 11', authors: ['R. D. Sharma'], workId: 'real', editionCount: 2 };
+  assert.equal(rankSearchResults([stub, real], { title: 'Rd sharma', max: 10 }, true)[0].workId, 'real');
+
+  // Chapter solution guides are filtered unless explicitly requested.
+  const sol = { title: '11th Class Chapter 1 Maths Solution', authors: ['Mushfiq Fayyaz'], workId: 'sol' };
+  const agg = { title: 'Quantitative Aptitude', authors: ['R. S. Aggarwal'], workId: 'agg' };
+  assert.deepEqual(rankSearchResults([sol, agg], { title: 'Rs aggarwal', max: 10 }, true).map(b => b.workId), ['agg']);
+  assert.ok(rankSearchResults([sol], { title: 'chapter 1 maths solution', max: 10 }, true).some(b => b.workId === 'sol'));
+
+  // Obscure foreign-edition alias ("Poters" on Goblet of Fire) loses to Philosopher's Stone.
+  const goblet = { ...popular('Harry Potter and the Goblet of Fire', 'J. K. Rowling', 20000, 300, 'goblet'), searchTitles: ['Harijs Poters un Uguns biķeris'] };
+  const stone = popular("Harry Potter and the Philosopher's Stone", 'J. K. Rowling', 25000, 400, 'stone');
+  assert.equal(rankSearchResults([goblet, stone], { title: 'harry poter', max: 10 }, true)[0].workId, 'stone');
+
+  // South-Asian phonetic matching ("theeran chinamalai" <-> "Chinnamalai", "kosa" <-> "kosh").
+  const chinnamalai = book('Theeran Chinnamalai', 'S. Velayudham', 'tc');
+  assert.equal(rankSearchResults([chinnamalai], { title: 'theeran chinamalai', max: 10 }, true)[0]?.workId, 'tc');
+  const kosh = book('Vijay Prakash Kosh', 'Editorial Board', 'kosh');
+  assert.equal(rankSearchResults([kosh], { title: 'Vijay Prakash Kosa', max: 10 }, true)[0]?.workId, 'kosh');
+
+  // Google Books top-18 cross-script trust admits Thai/Tamil/Devanagari hits.
+  const gbThai = { source: 'googlebooks', sourceRank: 0, title: 'ไวลด์ไฟร์', authors: ['Hannah Grace'], source_id: 'gb-th', languages: ['tha'] };
+  assert.equal(rankSearchResults([gbThai], { title: 'ไวลไฟร์', max: 10 }, true)[0]?.source_id, 'gb-th');
+
+  // Tier-4 backfill fills up to minResults with closestOnly flag when nothing matched Tier 1-3.
+  const fallbackPool = Array.from({ length: 12 }, (_, i) => ({ ...book(`Popular Book ${i}`, `Author ${i}`, `p${i}`), bookKey: `v1:openlibrary:OL${100 + i}W` }));
+  const detailed = rankSearchResultsDetailed([], { title: 'qzxvkjqwpl', max: 12, minResults: 12, fallbackBooks: fallbackPool }, true);
+  assert.equal(detailed.books.length, 12);
+  assert.equal(detailed.closestOnly, true);
+  assert.ok(detailed.books.every(b => b.searchMatch === 'related'));
+
+  // Explicit language filter boosts Kannada-script books IN that language above English titles.
+  const engGrammar = { title: 'Kannada Grammar', authors: ['Someone'], workId: 'eng', languages: ['eng'], popularity: { readers: 100 } };
+  const kanNovel = { title: 'ಪರ್ವ', authors: ['S. L. Bhyrappa'], workId: 'kan', languages: ['kan'], popularity: { readers: 120 } };
+  assert.equal(rankSearchResults([engGrammar, kanNovel], { language: 'kan', max: 10, minResults: 10 }, true)[0].workId, 'kan');
+  // Bare "Kannada" text query remains a normal title/subject search (never buries Kannada textbooks under unrelated translated classics).
+  assert.equal(rankSearchResults([engGrammar, { title: 'Macbeth', authors: ['Shakespeare'], workId: 'mac', languages: ['kan'], popularity: { readers: 5000 } }], { title: 'Kannada', max: 10, minResults: 10 }, true)[0].workId, 'eng');
+
+  // Explicit Advanced Search filters enforce subject + language cleanly.
+  const physicsBook = { title: 'Concepts of Physics', authors: ['H. C. Verma'], workId: 'phy', subjects: ['Physics'], languages: ['eng'] };
+  const chemBook = { title: 'Organic Chemistry', authors: ['O. P. Tandon'], workId: 'chm', subjects: ['Chemistry'], languages: ['eng'] };
+  const filtered = rankSearchResults([chemBook, physicsBook], { author: 'Verma', subject: 'Physics', language: 'eng', max: 10 }, true);
+  assert.deepEqual(filtered.map(b => b.workId), ['phy']);
 });

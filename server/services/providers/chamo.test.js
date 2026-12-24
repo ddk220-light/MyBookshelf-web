@@ -112,10 +112,15 @@ test('public lookup makes exactly two honest reads, verifies the record, and cac
   assert.equal(calls.length, 2);
 });
 
-test('the public path rejects a different record ISBN and keeps no-result searches unconfirmed', async () => {
+test('the public path rejects a different record ISBN, recognizes explicit 0-hit pages, and rejects ambiguous search markup', async () => {
   global.fetch = async (url) => response(url, url.includes('/search/query') ? search : fixture.replace('$a 9780323850285', '$a 9780735219090'));
   await assert.rejects(checkPublicAvailability(library, ISBN), { code: 'CATALOG_UNRECOGNIZED' });
-  for (const html of ['<p>did not find any results</p>', '<p>Loading…</p>', search + '<a href="../lib/item?id=chamo:99">Another record</a>', search + '<div class="pageLinks"><a href="../wicket/page?next=2">2</a></div>']) {
+  clearHttpCache();
+  let zeroCalls = 0;
+  global.fetch = async (url) => { zeroCalls += 1; return response(url, '<p>did not find any results</p>'); };
+  assert.deepEqual(await checkPublicAvailability(library, ISBN), { outcome: 'not_found', matchKind: 'none', recognizedExact: true });
+  assert.equal(zeroCalls, 1);
+  for (const html of ['<p>Loading…</p>', search + '<a href="../lib/item?id=chamo:99">Another record</a>', search + '<div class="pageLinks"><a href="../wicket/page?next=2">2</a></div>']) {
     clearHttpCache();
     let calls = 0;
     global.fetch = async (url) => { calls += 1; return response(url, html); };

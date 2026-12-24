@@ -82,6 +82,21 @@ export function AlertGlyph({ size = 18, strokeWidth = 2 }: IconProps) {
 export function OfflineGlyph({ size = 18, strokeWidth = 2 }: IconProps) {
   return <svg {...base(size)} strokeWidth={strokeWidth}><path d="M2 8.5a15 15 0 0120 0M5.5 12a10 10 0 0113 0M9 15.5a5 5 0 016 0M12 19h.01M3 3l18 18" /></svg>;
 }
+/** Open-book emblem with an oxblood ribbon bookmark beside the wordmark. */
+export function BrandMark({ size = 22 }: { size?: number }) {
+  return <svg className="brand-mark" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none">
+    <path d="M2.5 5.2C2.5 4.5 3.1 4 3.8 4H9c1.5 0 2.6.7 3 1.8.4-1.1 1.5-1.8 3-1.8h5.2c.7 0 1.3.5 1.3 1.2v13.1c0 .7-.6 1.2-1.3 1.2H15c-1.5 0-2.6.6-3 1.5-.4-.9-1.5-1.5-3-1.5H3.8c-.7 0-1.3-.5-1.3-1.2V5.2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    <path d="M12 5.8v15.1" stroke="currentColor" strokeWidth="1.4" />
+    <path d="M15.2 4v7.6l1.8-1.3 1.8 1.3V4" fill="var(--reader-accent, #963222)" />
+  </svg>;
+}
+/** Open-book format icon used beside library catalog record rows. */
+export function BookFormatGlyph({ size = 15, strokeWidth = 1.7 }: IconProps) {
+  return <svg {...base(size)} strokeWidth={strokeWidth}><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h5a3 3 0 0 1 3 3v12.5a2.5 2.5 0 0 0-2.5-2.5H4a1.5 1.5 0 0 1-1.5-1.5V5.5Z" /><path d="M21.5 5.5A1.5 1.5 0 0 0 20 4h-5a3 3 0 0 0-3 3v12.5a2.5 2.5 0 0 1 2.5-2.5H20a1.5 1.5 0 0 0 1.5-1.5V5.5Z" /></svg>;
+}
 export function TrashGlyph({ size = 18, strokeWidth = 2 }: IconProps) {
   return <svg {...base(size)} strokeWidth={strokeWidth}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>;
+}
+export function SlidersGlyph({ size = 18, strokeWidth = 1.9 }: IconProps) {
+  return <svg {...base(size)} strokeWidth={strokeWidth}><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></svg>;
 }

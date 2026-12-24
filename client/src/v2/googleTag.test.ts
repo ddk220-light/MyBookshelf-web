@@ -2,11 +2,25 @@ import { describe, expect, it, vi } from 'vitest';
 import { openedFrom, outcomeOf, trackEvent } from './googleTag';
 
 describe('key events for the Google tag', () => {
-  it('goes to the tag, and nowhere without it', () => {
+  it('goes to the tag on mybookshelf.cloud, and nowhere without it or under automation/other hosts', () => {
     const gtag = vi.fn();
-    vi.stubGlobal('window', { gtag });
+    vi.stubGlobal('window', { gtag, location: { hostname: 'mybookshelf.cloud' } });
+    vi.stubGlobal('navigator', { webdriver: false });
     trackEvent('barcode_scan', { step: 'opened' });
-    expect(gtag.mock.calls).toEqual([['event', 'barcode_scan', { step: 'opened' }]]);
+    // Every event says which language the app was shown in.
+    expect(gtag.mock.calls).toEqual([['event', 'barcode_scan', { step: 'opened', ui_language: 'en' }]]);
+
+    // Automated browsers (Playwright/headless crawlers) and non-production hostnames never send key events.
+    gtag.mockClear();
+    vi.stubGlobal('navigator', { webdriver: true });
+    trackEvent('book_search', { outcome: 'results' });
+    vi.stubGlobal('navigator', { webdriver: false });
+    for (const hostname of ['127.0.0.1', 'localhost', 'mybookshelf-abc.vercel.app']) {
+      vi.stubGlobal('window', { gtag, location: { hostname } });
+      trackEvent('book_search', { outcome: 'results' });
+    }
+    expect(gtag).not.toHaveBeenCalled();
+
     vi.stubGlobal('window', {});
     expect(() => trackEvent('problem_report')).not.toThrow();
     vi.unstubAllGlobals();

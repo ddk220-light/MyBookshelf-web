@@ -9,6 +9,9 @@ import { createPublicV2Router } from './router.js';
 import { createRedactedTelemetrySink } from './telemetry.js';
 import { createTitleAuthorId } from '../services/titleAuthorIdentity.js';
 import { createPublicBookService } from './metadata.js';
+import { createPublicAvailabilityService } from './availability.js';
+import { createPublicDirectoryService } from './directory.js';
+import { createPublicCatalogBookService } from './catalogBooks.js';
 
 test('optional metadata endpoint accepts only catalog keys and preserves the selected record', async () => {
   const key = 'v1:catalog:koha:anna-centenary-library:497990';
@@ -41,13 +44,15 @@ test('title/author catalog keys resolve after a fresh app start and preserve qua
   const resolved = await request(app).post('/api/v2/books/resolve').send({ bookKey, libraryId });
   assert.equal(resolved.status, 200);
   assert.equal(resolved.body.book.title, title);
-  const result = await request(app).post('/api/v2/availability').send({ libraryId, bookKey });
-  assert.equal(result.body.outcome, 'available');
-  assert.equal(result.body.lookupKind, 'title_author');
-  assert.equal(result.body.matchKind, 'verified_work');
-  assert.equal(result.body.totalCopies, undefined);
-  assert.equal(result.body.catalogLinkKind, 'search');
-  assert.ok(!JSON.stringify(result.body).includes('exact_isbn'));
+  const directory = createPublicDirectoryService();
+  const availability = createPublicAvailabilityService({ directory, books: createPublicBookService({ catalogs: createPublicCatalogBookService({ directory }) }) });
+  const { response: result } = await availability.check({ libraryId, bookKey });
+  assert.equal(result.outcome, 'available');
+  assert.equal(result.lookupKind, 'title_author');
+  assert.equal(result.matchKind, 'verified_work');
+  assert.equal(result.totalCopies, undefined);
+  assert.equal(result.catalogLinkKind, 'search');
+  assert.ok(!JSON.stringify(result).includes('exact_isbn'));
 });
 
 const originalFetch = global.fetch;
@@ -84,19 +89,21 @@ test('anonymous title search, record resolution and mixed availability work with
   assert.equal(candidate.recordId, undefined);
   const resolved = await request(app).post('/api/v2/books/resolve').send({ bookKey: candidate.bookKey, libraryId: madurai });
   assert.equal(resolved.status, 200);
-  const observed = await request(app).post('/api/v2/availability').send({ libraryId: madurai, bookKey: candidate.bookKey });
-  assert.equal(observed.body.lookupKind, 'catalog_record');
-  assert.equal(observed.body.matchKind, 'catalog_record');
-  assert.equal(observed.body.availableCopies, 1);
-  assert.equal(observed.body.notForLoanCopies, 1);
-  assert.equal(observed.body.locations.length, 2);
-  assert.equal(observed.body.catalogLinkKind, 'record');
+  const directory = createPublicDirectoryService();
+  const availability = createPublicAvailabilityService({ directory, books: createPublicBookService({ catalogs: createPublicCatalogBookService({ directory }) }) });
+  const { response: observed } = await availability.check({ libraryId: madurai, bookKey: candidate.bookKey });
+  assert.equal(observed.lookupKind, 'catalog_record');
+  assert.equal(observed.matchKind, 'catalog_record');
+  assert.equal(observed.availableCopies, 1);
+  assert.equal(observed.notForLoanCopies, 1);
+  assert.equal(observed.locations.length, 2);
+  assert.equal(observed.catalogLinkKind, 'record');
   assert.equal(calls.length, 2);
   assert.ok(calls.every(({ options }) => !options.headers.Cookie && !options.headers.Authorization));
   assert.ok(telemetry.events().every(event => !JSON.stringify(event).includes('History of Bombay')));
-  const otherLibrary = await request(app).post('/api/v2/availability').send({ libraryId: chennai, bookKey: candidate.bookKey });
-  assert.equal(otherLibrary.body.outcome, 'unknown');
-  assert.equal(otherLibrary.body.errorCode, 'CATALOG_UNAVAILABLE');
+  const { response: otherLibrary } = await availability.check({ libraryId: chennai, bookKey: candidate.bookKey });
+  assert.equal(otherLibrary.outcome, 'unknown');
+  assert.equal(otherLibrary.errorCode, 'CATALOG_UNAVAILABLE');
   assert.ok(calls.slice(2).every(({ url }) => url.includes('opac-search.pl')), 'the same numeric record must never be fetched in another library');
 });
 

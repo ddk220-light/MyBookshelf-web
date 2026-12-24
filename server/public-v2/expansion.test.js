@@ -6,7 +6,7 @@ import { getAllLibrariesByRegion, searchAllLibraries } from '../services/directo
 // Adapter and handoff behaviour for specific libraries, over the whole directory:
 // whether a library is offered at all is the India allowlist's job
 // (services/directory.test.js).
-const createPublicDirectoryService = () => createListedDirectoryService({ search: searchAllLibraries, listByRegion: getAllLibrariesByRegion });
+const createPublicDirectoryService = () => createListedDirectoryService({ search: searchAllLibraries, listByRegion: getAllLibrariesByRegion, respectOfferStatus: false });
 import { createPublicAvailabilityService } from './availability.js';
 import { getProvider } from '../services/providers/index.js';
 import { readFileSync } from 'node:fs';
@@ -78,8 +78,6 @@ test('manual Tamil Nadu handoffs preserve tenant, cluster and legacy URLs withou
     ['Kalavai', 'catalog:adhiparasakthi-kalavai', 'https://portal.vmedulife.com/public/library/#/Apce-ranipet'],
     ['Pennalur', 'catalog:svce-pennalur', 'https://libcloud.mastersofterp.in/OPACNEW?Library=Sri%20Venkateswara%20College%20of%20Engineering'],
     ['Tiruchengode', 'catalog:ksrct-tiruchengode', 'http://ctcms.ksrct.net/Library/Book_Search.asp'],
-    ['Chinna Sooriyur', 'libsys:iim-tiruchirappalli', 'https://iimtopac.libsys10.in/home/dashboard'],
-    ['Viruthachalam', 'egranthalaya:tamilnadu-tkgacm', 'https://eg4.nic.in/OPAC/Default.aspx?CL_NAME=TAMILNADU&LIB_CODE=TKGACM'],
   ];
   const service = createPublicAvailabilityService({ directory,
     books: { resolve: async () => ({ title: 'Introduction to algorithms', isbn13: '9780262033848', authors: [] }) },
@@ -95,7 +93,13 @@ test('manual Tamil Nadu handoffs preserve tenant, cluster and legacy URLs withou
     assert.equal(response.catalogLinkKind, 'catalog');
     assert.equal(response.catalogUrl, url);
   }
-  assert.match(directory.resolve('egranthalaya:tamilnadu-tkgacm').accessNote, /select TKGACM Library \(TKGACM\)/);
+  const [iimTrichy] = directory.search('Chinna Sooriyur', 25);
+  assert.equal(iimTrichy.id, 'libsys:iim-tiruchirappalli');
+  assert.equal(iimTrichy.capabilities.publicAvailability, true);
+  assert.equal(iimTrichy.catalogUrl, 'https://iimtopac.libsys10.in/home/dashboard');
+  const tkgacm = directory.resolve('egranthalaya:tamilnadu-tkgacm');
+  assert.equal(tkgacm.capabilities.publicAvailability, true);
+  assert.match(tkgacm.accessNote, /select TKGACM Library \(TKGACM\)/);
   assert.equal(directory.resolve('koha:nec-kovilpatti').capabilities.publicAvailability, false);
 });
 
@@ -293,8 +297,8 @@ test('new Koha libraries are discoverable, while unverified cloud catalogs remai
     ['IIT Goa', 'koha:iit-goa', true],
     ['IIA', 'koha:indian-institute-astrophysics', false],
     ['CURAJ', 'koha:central-university-rajasthan', false],
-    ['St Xavier Jaipur', 'koha:st-xaviers-jaipur', false],
-    ['CMD Kerala', 'koha:cmd-kerala', false],
+    ['St Xavier Jaipur', 'koha:st-xaviers-jaipur', true],
+    ['CMD Kerala', 'koha:cmd-kerala', true],
     ['UAS Dharwad', 'koha:uas-dharwad', true],
   ]) {
     const library = directory.search(query, 25).find((row) => row.id === id);

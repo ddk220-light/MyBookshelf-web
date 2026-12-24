@@ -75,19 +75,17 @@ describe('policy texts', () => {
     // The date is filled in when the texts are bundled (shared/policy-effective-date.mjs).
     expect(screen.getByText(`Effective ${POLICY_EFFECTIVE_DATE}.`)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/EFFECTIVE DATE|\[[A-Z][A-Z ]+\]/);
-    expect(screen.getByText(/you can ask for a log-in link by email/)).toBeInTheDocument();
+    expect(screen.getByText(/asking for a log-in link by email/)).toBeInTheDocument();
     expect(screen.getByText(/When you sign in, the books on your reading shelf in that browser are added to your account/)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('Draft for owner');
     expect(document.body.textContent).not.toMatch(/Pwned|What changed/);
     // Every service provider is named, the nightly backup's too.
     expect(screen.getByText(/^Running the nightly backup of the accounts database\./)).toBeInTheDocument();
     expect(screen.getByText(/encrypted backups of the accounts database/)).toBeInTheDocument();
-    // Google Analytics: what it counts, its provider row, how long, and how to stop it; the cookieless counter is gone.
-    expect(screen.getByText(/^We use Google Analytics, through the Google tag, /, { exact: false, selector: 'p' })).toHaveTextContent(/never sent your search words, your account or your precise location/);
-    expect(screen.getByRole('row', { name: /^Google Analytics Counting visits and actions/ })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: 'Visit counts in Google Analytics Up to 14 months, then only totals' })).toBeInTheDocument();
-    expect(screen.getByText(/tools\.google\.com\/dlpage\/gaoptout/)).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/Vercel Web Analytics|no cookies/);
+    // Visit counts (27 November 2026): one plain paragraph about analytics services, never search words or the account.
+    expect(screen.getByText(/^We use analytics services, including Google Analytics, /, { exact: false, selector: 'p' })).toHaveTextContent(/never sent your search words or your account/);
+    expect(screen.getByRole('row', { name: /^Analytics services, including Google Analytics Counting visits/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'Visit counts Up to 14 months in our reports' })).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'privacy@mybookshelf.cloud' })[0]).toHaveAttribute('href', 'mailto:privacy@mybookshelf.cloud');
     expect(screen.getByRole('link', { name: 'Back' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /My reading shelf/ })).toBeNull();
@@ -106,7 +104,7 @@ describe('policy texts', () => {
     expect(screen.getByText(/MyBookshelf keeps a reading shelf of the books you want to read/)).toBeInTheDocument();
     for (const name of ['What you can do', 'How it works', 'Built to be trusted', 'Who makes it', 'Corrections and questions'])
       expect(screen.getByRole('heading', { level: 2, name })).toBeInTheDocument();
-    expect(screen.getByText(/Log in with a link we email you, or with a password/)).toBeInTheDocument();
+    expect(screen.getByText(/Sign in with Google, log in with a link we email you, or with a password/)).toBeInTheDocument();
     const facts = document.querySelector<HTMLElement>('.about-facts')!;
     // No build version (a commit hash) on the page any more; only the contact.
     expect(within(facts).queryByText('Version')).toBeNull();
@@ -123,6 +121,7 @@ describe('side panel', () => {
     const panel = await screen.findByRole('dialog', { name: 'Settings' });
     expect(within(panel).getByRole('link', { name: 'Create account' })).toHaveAttribute('href', '/app/account/sign-up');
     expect(within(panel).getByRole('link', { name: 'Log in' })).toHaveAttribute('href', '/app/account/sign-in');
+    expect(within(panel).getByRole('link', { name: 'My reviews & ratings' })).toHaveAttribute('href', '/app/reviews');
     expect(within(panel).getByRole('link', { name: 'Report a problem' })).toHaveAttribute('href', '/app/report');
     expect(within(panel).getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/app/privacy');
     expect(within(panel).getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/app/terms');

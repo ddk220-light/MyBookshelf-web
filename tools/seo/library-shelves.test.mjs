@@ -136,6 +136,12 @@ test('candidates: listed, not removed or excluded, with public checks; phone-tes
   assert.ok(chosen[0].phoneTested);
   assert.equal(libraryScore({ name: 'Kendriya Vidyalaya IIT Powai Library' }), 20);
   assert.equal(libraryScore({ name: 'Central Library' }), null);
+  assert.equal(libraryScore({ name: 'National Law School of India University, Bangaluru' }), 90);
+  assert.equal(libraryScore({ name: 'Devi Ahilya Vishwavidyalaya, Indore' }), 75);
+  assert.equal(libraryScore({ name: 'Visva-Bharati, Santiniketan' }), 75);
+  assert.equal(libraryScore({ name: 'Birla Institute of Technology and Science, Pilani' }), 90);
+  assert.equal(libraryScore({ name: 'Alliance Française — Delhi', platform: 'discovery-community' }), 80);
+  assert.equal(libraryScore({ name: 'Biological Sciences Division Library', id: 'egranthalaya:universities-cesbsl' }), null);
   // The four libraries the owner left out are never candidates.
   assert.deepEqual(EXCLUDED_IDS.toSorted(), ['discovery-academic:dlib-darshan', 'koha:goa-dhe-cescaccs', 'koha:karnataka-samskrit-university', 'koha:lbsnaa-gandhi-smriti']);
   const file = JSON.parse(readFileSync('shared/seo-shelf-candidates.json', 'utf8'));

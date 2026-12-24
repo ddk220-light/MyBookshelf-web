@@ -31,4 +31,16 @@ describe('reading light preference', () => {
     const blockedRead = { getItem: () => { throw new Error('SecurityError'); }, setItem: () => undefined, removeItem: () => undefined };
     expect(readReadingLight(blockedRead)).toBe('daylight');
   });
+
+  it('resolves system preference to lamplight when OS prefers dark mode', () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query.includes('dark'), media: query } as MediaQueryList));
+    try {
+      expect(readReadingLight()).toBe('lamplight');
+      expect(writeReadingLight('daylight')).toBe(true);
+      expect(readReadingLight()).toBe('daylight');
+    } finally {
+      window.matchMedia = original;
+    }
+  });
 });

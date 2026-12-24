@@ -22,12 +22,20 @@ import { createMemoryBuckets } from './requests.js';
 // reports), never the raw address, and the daily catalog maintenance deletes
 // expired rows. Each call has a short timeout and fails open to this
 // instance's memory buckets, so a slow store never delays or blocks a check.
+//
+// The background check for search results (POST /api/v2/holdings/search) has
+// the same budget with buckets of its own (`scope: 'marks'`, MARKS_LIMITS):
+// a library page's search box starts one on arrival, where a third party
+// picks the library, so marking runs are capped per library and per client
+// in the shared store too. A marking run is one catalog search.
 
 export const CHECK_LIMITS = Object.freeze({
   perLibraryPerMinute: 20,
   perClientPerMinute: 20,
   perClientPerDay: 300,
 });
+// One marking run per search; the same caps as the book check, counted apart.
+export const MARKS_LIMITS = CHECK_LIMITS;
 const MINUTE_S = 60;
 const DAY_S = 24 * 60 * 60;
 const TIMEOUT_MS = 300;
@@ -41,10 +49,11 @@ const TAKE = `INSERT INTO submission_buckets AS b (bucket, count, reset_at)
     reset_at = CASE WHEN b.reset_at <= now() THEN EXCLUDED.reset_at ELSE b.reset_at END
   RETURNING bucket, count`;
 
-export function createCheckBudget({ db = null, secret = null, limits = CHECK_LIMITS, fallbackBuckets = createMemoryBuckets(), now = () => Date.now(),
+export function createCheckBudget({ db = null, secret = null, scope = 'check', limits = scope === 'marks' ? MARKS_LIMITS : CHECK_LIMITS, fallbackBuckets = createMemoryBuckets(), now = () => Date.now(),
   timeoutMs = TIMEOUT_MS } = {}) {
   // Without a configured secret the digests are keyed per process, so the
   // limits hold only on this instance (as for submissions).
+  if (!['check', 'marks'].includes(scope)) throw new TypeError('Unknown budget scope.');
   const key = secret || randomBytes(32).toString('hex');
   const durable = db && secret ? db : null;
   const day = () => new Date(now()).toISOString().slice(0, 10);
@@ -69,9 +78,9 @@ export function createCheckBudget({ db = null, secret = null, limits = CHECK_LIM
     async take({ libraryId, address }) {
       const client = String(address || 'unknown');
       const [library, minute, today] = await within([
-        [digest('check-library', String(libraryId)), { max: limits.perLibraryPerMinute, seconds: MINUTE_S }],
-        [digest('check-client-minute', client, day()), { max: limits.perClientPerMinute, seconds: MINUTE_S }],
-        [digest('check-client-day', client, day()), { max: limits.perClientPerDay, seconds: DAY_S }],
+        [digest(scope + '-library', String(libraryId)), { max: limits.perLibraryPerMinute, seconds: MINUTE_S }],
+        [digest(scope + '-client-minute', client, day()), { max: limits.perClientPerMinute, seconds: MINUTE_S }],
+        [digest(scope + '-client-day', client, day()), { max: limits.perClientPerDay, seconds: DAY_S }],
       ]);
       if (!minute || !today) return 'client';
       return library ? 'ok' : 'library';

@@ -1,6 +1,6 @@
 import { parsePublicBookKey } from './contracts.js';
 import { sanitizePublicCoverUrl } from './metadata.js';
-import { parseRelatedSuggestions, parseSuggestionEvent } from './validation.js';
+import { parseLibrarySuggestions, parseRelatedSuggestions, parseSuggestionEvent } from './validation.js';
 import { validateAndNormalize } from '../services/isbn.js';
 import { blockedBook, collectionOrTextbook, createOpenLibrarySuggestionReads, parseWorkRecord, relatedQuery, titleKey } from '../services/openLibrarySuggestions.js';
 import { peekOpenLibraryRead } from '../services/workDiscovery.js';
@@ -70,6 +70,11 @@ export const RELATED_CACHE = Object.freeze({
   complete: Object.freeze({ 'Cache-Control': 'public, max-age=86400', 'Vercel-CDN-Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800' }),
   empty: Object.freeze({ 'Cache-Control': 'no-store', 'Vercel-CDN-Cache-Control': 'public, max-age=3600' }),
   partial: Object.freeze({ 'Cache-Control': 'no-store', 'Vercel-CDN-Cache-Control': 'public, max-age=60' }),
+});
+
+export const LIBRARY_CACHE = Object.freeze({
+  complete: Object.freeze({ 'Cache-Control': 'public, max-age=3600', 'Vercel-CDN-Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }),
+  empty: Object.freeze({ 'Cache-Control': 'no-store', 'Vercel-CDN-Cache-Control': 'public, max-age=300' }),
 });
 
 /** The cache headers for a related answer: partial, empty or complete. */
@@ -252,5 +257,20 @@ export function createSuggestionRoutes({ store = null, ...options } = {}) {
     res.status(202).json({});
   }
 
-  return Object.freeze({ related, suggestionEvent });
+  // One public library's top popular verified books from `popular_holdings`
+  // (DB only, zero live catalog requests, empty for live-only libraries).
+  async function library(req, res) {
+    const { libraryId } = parseLibrarySuggestions(req.query);
+    let books = [];
+    try {
+      const raw = await store?.popularHoldings?.listLibrarySuggestions?.(libraryId, { limit: RELATED_RETURNED });
+      if (Array.isArray(raw)) books = raw.map(suggestionBook).filter(Boolean).slice(0, RELATED_RETURNED);
+    } catch {
+      books = [];
+    }
+    res.set(books.length ? LIBRARY_CACHE.complete : LIBRARY_CACHE.empty);
+    res.json({ books });
+  }
+
+  return Object.freeze({ related, library, suggestionEvent });
 }

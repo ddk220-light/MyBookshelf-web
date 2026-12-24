@@ -147,12 +147,13 @@ for (const route of [
     expect(
       await screen.findByRole("link", { name: "Synthetic browser shelf by Synthetic author" }),
     ).toBeInTheDocument();
-    // Nothing was submitted: the shelf's own suggestions only ask with GET
-    // (book keys only, no account data), so nothing was posted.
+    // Nothing was submitted: the shelf's own suggestions (GET) and public
+    // review summaries (read-only POST) carry no account data.
     expect(
-      fetch.mock.calls.every(
-        (args) => (args as unknown as [string, RequestInit])[1]?.method !== "POST",
-      ),
+      fetch.mock.calls.every((args) => {
+        const [path, init] = args as unknown as [string, RequestInit | undefined];
+        return init?.method !== "POST" || String(path).endsWith("/reviews/summary");
+      }),
     ).toBe(true);
   });
 it("retries unavailable signup and submits only after session and mail availability are ready", async () => {
@@ -191,7 +192,7 @@ it("retries unavailable signup and submits only after session and mail availabil
   });
   fireEvent.submit(screen.getByRole("form", { name: "Welcome to MyBookshelf" }));
   expect(
-    fetch.mock.calls.filter(([, options]) => options?.method === "POST"),
+    fetch.mock.calls.filter(([path, options]) => options?.method === "POST" && !String(path).endsWith("/reviews/summary")),
   ).toHaveLength(0);
   await act(async () => finishCapabilities(response(ready)));
   await waitFor(() =>
@@ -203,7 +204,7 @@ it("retries unavailable signup and submits only after session and mail availabil
   fireEvent.submit(screen.getByRole("form", { name: "Welcome to MyBookshelf" }));
   await screen.findByRole("heading", { name: "Check your email" });
   expect(
-    fetch.mock.calls.filter(([, options]) => options?.method === "POST"),
+    fetch.mock.calls.filter(([path, options]) => options?.method === "POST" && !String(path).endsWith("/reviews/summary")),
   ).toHaveLength(1);
 });
 for (const route of ["sign-up", "forgot-password"])
