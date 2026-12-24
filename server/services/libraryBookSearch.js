@@ -3,6 +3,8 @@ import { indicPhoneticKey } from './bookQuery.js';
 import { withCatalogSuboperation } from './providers/http.js';
 import { LAST_TIER, formatTier } from './rowFormats.js';
 import { MAX_CHECK_MS } from './catalog-lookup/platforms.js';
+import { mainTitle } from './titleText.js';
+export { mainTitle };
 
 // One library search for everything (owner decision, 20 November 2026:
 // "Every single search should just be on a search term ... in all of these
@@ -40,12 +42,6 @@ const foldedWords = value => foldApostrophes(value).replace(/^(?:the|an?) (?=\S)
 
 // The shared rows cache key part for a term (catalog-lookup/index.js).
 export const termKey = value => normalize(value);
-
-// The main title: the part before a subtitle (":") or a statement of
-// responsibility ("/").
-export function mainTitle(title) {
-  return String(title || '').split(/\s*[:/]\s*/)[0].trim();
-}
 
 // A row matches a title when at least 80% of the title's words (its main
 // title, normalised as above, without a leading the/a/an) appear among the

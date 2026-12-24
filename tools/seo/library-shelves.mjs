@@ -1,7 +1,7 @@
 // The library shelf checker: for Indian libraries, which books of a pool the
 // library's catalog has, using the app's own book check (the lookup the book
 // page uses: one any-field catalog search and the 80% title matcher,
-// server/services/libraryBookSearch.js, as tools/diag-check.mjs runs it).
+// server/services/libraryBookSearch.js).
 // The public library and book pages (tools/seo/build-pages.mjs) read the
 // result, shared/seo-shelves.json. Needs no database, server or secret.
 //
@@ -171,7 +171,7 @@ async function services() {
   const { createCatalogLookup, createLookupRecorder, createMemoryHealthRecord, hostFor } = await import('../../server/services/catalog-lookup/index.js');
   const directory = createPublicDirectoryService();
   const books = createPublicBookService({ catalogs: createPublicCatalogBookService({ directory }) });
-  // As tools/diag-check.mjs: no store, and no log line to the platform log.
+  // No persistent store, and no log line to the platform log.
   const recorder = createLookupRecorder({ health: createMemoryHealthRecord(), telemetry: { emit() {} }, defer: fn => { fn(); }, log: () => {} });
   const lookup = createCatalogLookup({ recorder });
   return { directory, books, lookup, hostFor };

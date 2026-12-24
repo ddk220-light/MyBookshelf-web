@@ -1,7 +1,6 @@
 import { academicCatalogHandoff } from '../services/providers/academicCatalogHandoff.js';
 import { polarisSite, searchUrl as polarisSearchUrl, searchTerm as polarisSearchTerm } from '../services/providers/polarisUrl.js';
-
-const mainTitle = (title) => String(title || '').split(/\s*[:/]\s*/)[0].trim();
+import { mainTitle } from '../services/titleText.js';
 
 function trustedCatalogUrl(entry, library) {
   const value = entry?.catalogUrl || library?.catalogUrl;

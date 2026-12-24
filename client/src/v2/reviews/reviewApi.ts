@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { PublicApiError, post } from '../api';
+import { DEFAULT_ACCOUNT_TIMEOUT_MS, composeSignal, isAbortError, readJson } from '../http';
 import { browserStorage } from '../browserStorage';
 import { accountCode } from '../storage/guestMerge';
 import {
@@ -41,20 +42,21 @@ async function accountReviewFetch<T>(
   if (options.account.csrfToken) headers['X-Account-CSRF'] = options.account.csrfToken;
   if (options.account.userId) headers['X-Account-Identity'] = options.account.userId;
 
-  const timeoutSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(15_000) : undefined;
-  const signal = options.signal && timeoutSignal && typeof AbortSignal.any === 'function'
-    ? AbortSignal.any([options.signal, timeoutSignal])
-    : (options.signal ?? timeoutSignal);
-
-  const response = await fetch(`/api/account-reviews${pathname}`, {
-    method: options.method || 'GET',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers,
-    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
-    signal,
-  });
-  const data = await response.json().catch(() => ({})) as { error?: { code?: string; message?: string } } & T;
+  let response: Response;
+  try {
+    response = await fetch(`/api/account-reviews${pathname}`, {
+      method: options.method || 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers,
+      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+      signal: composeSignal(options.signal, DEFAULT_ACCOUNT_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    throw new PublicApiError({ code: 'NETWORK_ERROR', message: 'Unable to reach the reviews service.' });
+  }
+  const data = await readJson<{ error?: { code?: string; message?: string } } & T>(response, {} as { error?: { code?: string; message?: string } } & T);
   if (!response.ok) {
     throw new PublicApiError({
       code: data.error?.code || 'REQUEST_FAILED',

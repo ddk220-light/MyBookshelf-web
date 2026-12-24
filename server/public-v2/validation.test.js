@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseAvailability, parseBookSearch, parseLibraryBrowse, parseLibraryResolve, PublicV2ValidationError } from './validation.js';
+import { parseAvailability, parseBookSearch, parseLibraryResolve, PublicV2ValidationError } from './validation.js';
 
 test('book search accepts bounded page offsets and rejects malformed pagination', () => {
   assert.equal(parseBookSearch({ query: 'Wings of Fire', offset: 40 }).offset, 40);
@@ -21,13 +21,6 @@ test('availability accepts bounded edition preferences and rejects exact mode fo
   assert.throws(() => parseAvailability({ ...base, language: 'unbounded-language' }), PublicV2ValidationError);
   assert.throws(() => parseAvailability({ ...base, editionScope: 'all' }), PublicV2ValidationError);
   assert.throws(() => parseAvailability({ ...base, bookKey: 'v1:openlibrary:OL1037811W', editionScope: 'exact' }), PublicV2ValidationError);
-});
-
-test('regional browse requires a country and region and bounds pagination', () => {
-  assert.deepEqual(parseLibraryBrowse({ country: 'in', region: ' Tamil Nadu ' }), { country: 'IN', region: 'Tamil Nadu', offset: 0, limit: 25 });
-  for (const body of [null, {}, { country: 'India', region: 'Tamil Nadu' }, { country: 'IN', region: '' }, { country: 'IN', region: 'Tamil Nadu', offset: -1 }, { country: 'IN', region: 'Tamil Nadu', offset: 1.5 }, { country: 'IN', region: 'Tamil Nadu', limit: 26 }]) {
-    assert.throws(() => parseLibraryBrowse(body), PublicV2ValidationError);
-  }
 });
 
 test('public library IDs preserve documented provider-system casing', () => {

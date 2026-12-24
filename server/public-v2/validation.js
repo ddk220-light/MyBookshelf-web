@@ -28,13 +28,6 @@ function text(value, maximum) {
   return result;
 }
 
-export function parseLibrarySearch(body) {
-  const { query, limit } = bodyObject(body);
-  const parsedLimit = limit === undefined ? 20 : Number(limit);
-  if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 25) throw new PublicV2ValidationError();
-  return { query: text(query, MAX_LIBRARY_QUERY_LENGTH), limit: parsedLimit };
-}
-
 export function parseLibraryResolve(body) {
   const { libraryId } = bodyObject(body);
   if (typeof libraryId !== 'string' || !LIBRARY_ID.test(libraryId)) throw new PublicV2ValidationError();
@@ -47,15 +40,6 @@ export function parseLibrarySelection(body) {
   const normalized = slug.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N}-]*$/u.test(normalized)) throw new PublicV2ValidationError();
   return { slug: normalized };
-}
-
-export function parseLibraryBrowse(body) {
-  const { country, region, offset = 0, limit = 25 } = bodyObject(body);
-  const countryCode = text(country, 2).toUpperCase();
-  if (!/^[A-Z]{2}$/.test(countryCode)
-      || !Number.isSafeInteger(offset) || offset < 0
-      || !Number.isInteger(limit) || limit < 1 || limit > 25) throw new PublicV2ValidationError();
-  return { country: countryCode, region: text(region, 120), offset, limit };
 }
 
 export function parseDiscovery(body) {

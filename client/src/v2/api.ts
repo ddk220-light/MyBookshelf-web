@@ -1,5 +1,6 @@
 import type { PublicBook, PublicLibrary, PublicLibraryPage, LibraryAreas, LibraryDiscovery } from './types';
 import type { ContentSourceStatus } from './contentTypes';
+import { isAbortError, publicCredentials, readJson } from './http';
 
 type ApiErrorBody = { error?: { code?: string; message?: string } };
 
@@ -24,14 +25,12 @@ export class PublicApiError extends Error {
 
 const NDJSON = 'application/x-ndjson';
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;
-const isAbortError = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
-const apiCredentials = (): RequestCredentials => (import.meta.env.VITE_DEPLOYMENT_ENV === 'preview' ? 'same-origin' : 'omit');
 
 async function send(path: string, body: Record<string, unknown>, signal?: AbortSignal, stream = false): Promise<Response> {
   try {
     return await fetch(`/api/v2${path}`, {
       method: 'POST',
-      credentials: apiCredentials(),
+      credentials: publicCredentials(),
       headers: { 'Content-Type': 'application/json', ...stream ? { Accept: NDJSON } : {} },
       body: JSON.stringify(body),
       signal,
@@ -47,7 +46,7 @@ export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   try {
     response = await fetch(`/api/v2${path}`, {
       method: 'GET',
-      credentials: apiCredentials(),
+      credentials: publicCredentials(),
       signal,
     });
   } catch (error) {
@@ -55,11 +54,11 @@ export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
     throw new PublicApiError({ code: 'NETWORK_ERROR', message: 'Unable to reach the catalog service.' });
   }
   if (!response.ok) throw await failure(response);
-  return await response.json().catch(() => ({})) as T;
+  return await readJson<T>(response, {} as T);
 }
 
 async function failure(response: Response): Promise<PublicApiError> {
-  const data = await response.json().catch(() => ({})) as ApiErrorBody & { sources?: ContentSourceStatus[] };
+  const data = await readJson<ApiErrorBody & { sources?: ContentSourceStatus[] }>(response, {});
   return new PublicApiError({ code: data.error?.code, message: data.error?.message, status: response.status, sources: data.sources });
 }
 

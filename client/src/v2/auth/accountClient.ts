@@ -1,3 +1,5 @@
+import { DEFAULT_ACCOUNT_TIMEOUT_MS, composeSignal, readJson } from "../http";
+
 export class AccountApiError extends Error {
   constructor(
     public code: string,
@@ -36,7 +38,7 @@ export async function accountRequest<T>(
       ...(options.body !== undefined
         ? { body: JSON.stringify(options.body) }
         : {}),
-      signal: options.signal ?? AbortSignal.timeout(15000),
+      signal: composeSignal(options.signal, DEFAULT_ACCOUNT_TIMEOUT_MS),
     });
   } catch {
     throw new AccountApiError(
@@ -44,7 +46,7 @@ export async function accountRequest<T>(
       "Couldn’t connect. Check your connection and try again.",
     );
   }
-  const value = await response.json().catch(() => null);
+  const value = await readJson<any>(response, null);
   if (!response.ok) {
     const error = value?.error;
     throw new AccountApiError(
