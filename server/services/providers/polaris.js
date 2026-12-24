@@ -1,7 +1,8 @@
 import { cachedTask, catalogOperation, networkCode, request, DEFAULT_TIMEOUT_MS } from './http.js';
-import { publicCatalogOrigin } from './publicCatalogOrigin.js';
 import { attrs, decode, markupOnly, text } from './catalogHtml.js';
 import { storesAvailability } from '../../catalog-store/policy.js';
+import { SEARCH_TYPE, SEARCH_BY, FORMAT_LIMIT, DEFAULT_CTX, DEFAULT_PATH, polarisSite, searchTerm, searchUrl } from './polarisUrl.js';
+export { SEARCH_TYPE, SEARCH_BY, FORMAT_LIMIT, DEFAULT_CTX, DEFAULT_PATH, polarisSite, searchTerm, searchUrl };
 
 // Polaris PowerPAC catalogs (USA plan step 6): one keyword search per check,
 // a short chain of plain GETs sharing one anonymous session (research item 4,
@@ -46,19 +47,9 @@ import { storesAvailability } from '../../catalog-store/policy.js';
 // a shared catalog (SHARE, Roanoke Valley, Central Library Consortium...)
 // counts for the member.
 
-export const SEARCH_TYPE = 'Keyword';
-export const SEARCH_BY = 'KW';
-// Every format: the card ranks books first and films and music last.
-export const FORMAT_LIMIT = 'TOM=*';
 // One page of rows: the page's own "per page" choices are 10, 20, 30, 50 and
 // 100 (results.js); a long series can put the book itself far down the list.
 export const HITS_PER_PAGE = 50;
-// The context PowerPAC's own links carry when the site sets none of its own
-// (organisation 1, the system; language 1033, English).
-export const DEFAULT_CTX = '1.1033.0.0.1';
-export const DEFAULT_PATH = '/polaris';
-const PATHS = new Set(['', '/polaris']);
-const CTX = /^\d{1,6}\.\d{4}\.\d{1,3}\.\d{1,3}\.\d{1,4}$/;
 // A results page of 10 rows was 92 KB (Denver); 50 rows stay well inside this.
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
@@ -110,31 +101,6 @@ function requestFailure(error) {
   // however deep fetch wrapped it, for the failure log.
   const network = networkCode(error);
   return Object.assign(catalogError(code, 'The Polaris catalog could not complete the search'), { cause: !network || network === error.code ? error : Object.assign(new Error(error.message, { cause: error }), { name: error.name, code: network }) });
-}
-
-/** The catalog origin, path and context of a directory entry; throws when the entry is not usable. */
-export function polarisSite(library) {
-  const origin = publicCatalogOrigin(library);
-  if (!origin) throw catalogError('CATALOG_CONFIGURATION_REQUIRED', 'The Polaris catalog address is not configured');
-  const path = library.polarisPath ?? DEFAULT_PATH;
-  if (!PATHS.has(path)) throw catalogError('CATALOG_CONFIGURATION_REQUIRED', 'Invalid Polaris catalog path');
-  const ctx = library.polarisCtx ?? DEFAULT_CTX;
-  if (!CTX.test(ctx)) throw catalogError('CATALOG_CONFIGURATION_REQUIRED', 'Invalid Polaris catalog context');
-  return { origin: origin.origin, path, ctx };
-}
-
-// Characters that could be read as syntax (a field, a phrase, a range, a
-// wildcard) become spaces, so a title is always plain words (as
-// providers/tlc.js and aspen.js): "Oh, the Places You'll Go!" is its words.
-export function searchTerm(term) {
-  return String(term || '').replace(/[\\+!():^[\]"{}~*?|&/<>=#%;,]/g, ' ').replace(/(^|\s)-+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
-}
-
-/** The first request's address: a keyword search of every format, as the site's own search links make it. */
-export function searchUrl(site, term) {
-  const query = [`ctx=${site.ctx}`, `type=${SEARCH_TYPE}`, `term=${encodeURIComponent(searchTerm(term))}`, `by=${SEARCH_BY}`, 'sort=RELEVANCE',
-    `limit=${FORMAT_LIMIT}`, 'query=', 'page=0'].join('&');
-  return `${site.origin}${site.path}/search/searchresults.aspx?${query}`;
 }
 
 /** The rows' address beside a results page: its own root's search/components/ajaxResults.aspx. */

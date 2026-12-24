@@ -1,11 +1,10 @@
-import { readFileSync } from 'node:fs';
 import ISBN from 'isbn3';
 import { getText, cachedTask, operationDeadline, DEFAULT_TIMEOUT_MS } from './http.js';
 import { validateAndNormalize } from '../isbn.js';
 import { attributes, catalogError, quoteFreeQuery, startsWithArticle, withoutLeadingArticle } from './catalogMarkup.js';
 import { parseAcademicResponse, recordFingerprint, normalizeCatalogTitle, rejectChallenge, parseEasylibAvailability, parseDarshanIsbn, parseLibsoftDetails } from './discoveryAcademicParsers.js';
-
-const CONFIGS = JSON.parse(readFileSync(new URL('./discoveryAcademicConfigs.json',import.meta.url),'utf8'));
+import { ACADEMIC_CONFIGS as CONFIGS, academicConfig as config, handoffFor, academicCatalogHandoff } from './academicCatalogHandoff.js';
+export { academicCatalogHandoff };
 const MAX_QUERY_BYTES=240, MAX_RECORD_LENGTH=180, MAX_RESULTS=20;
 function boundedQuery(value) {
   if(typeof value!=='string')throw catalogError('A catalog query is required');
@@ -13,12 +12,6 @@ function boundedQuery(value) {
   if(!trimmed||trimmed.length>500||/[\x00-\x1f\x7f]/.test(trimmed))throw catalogError('Invalid catalog query');
   let q='';for(const c of trimmed){if(Buffer.byteLength(q+c)>MAX_QUERY_BYTES)break;q+=c;}
   return q.trim();
-}
-function config(library) {
-  const c=Object.hasOwn(CONFIGS,library?.academicCatalogId)?CONFIGS[library.academicCatalogId]:null;
-  if(!c)throw catalogError('Unknown approved academic catalog','CATALOG_CONFIGURATION_REQUIRED');
-  if(c.externalOnly)throw catalogError('This catalog requires external search','CATALOG_UNSUPPORTED');
-  return c;
 }
 export function academicCatalogConfigured(library){return Boolean(Object.hasOwn(CONFIGS,library?.academicCatalogId)&&!CONFIGS[library.academicCatalogId].externalOnly);}
 // The one library search (libraryBookSearch.js, providers/index.js) asks
@@ -55,15 +48,6 @@ function publicObservation(b,c,matchKind='verified_work'){
   for(const key of ['totalCopies','availableCopies','locations','callNumber','format'])if(b[key]!==undefined)value[key]=b[key];
   return value;
 }
-function handoffFor(c,book){
-  const exact=validateAndNormalize(book?.isbn13),title=typeof book?.title==='string'&&!/^ISBN\s+\d/i.test(book.title)?book.title.trim():'';
-  let u;
-  if(c.kind==='libaitech'&&title){u=new URL(c.url);u.search=new URLSearchParams({search_in:'1',q:title.slice(0,500),search_type:'1'});}
-  if(c.kind==='libsoft'&&title){u=new URL('/qs.php',c.url);u.search=new URLSearchParams({data:title.slice(0,500),select:'10'});}
-  if(c.kind==='iust'&&(exact||title)){u=new URL('/result.aspx',c.url);u.search=new URLSearchParams({cmbval:exact?'ISBN/ISSN':'Title',search:exact||title.slice(0,500),RDB:'Contains',Typemate:'All',colltype:'All'});}
-  return {catalogUrl:u?.toString()||c.url,catalogLinkKind:u?'search':'catalog'};
-}
-export function academicCatalogHandoff(library,book){return handoffFor(config(library),book);}
 function finish(result,c,q){
   const records=result.records.map(b=>({...b,recordId:recordId(q,b),observation:publicObservation(b,c)}));
   // Rows beyond the first page (or a count we could not read) were not seen:
